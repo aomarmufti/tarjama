@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Settler } from '../../src/shared/settle';
 
 // Fixed timings, so the tests check the behaviour rather than the current tuning of the defaults.
-const OPTS = { stableMs: 600, pauseMs: 900, minPhrase: 3, softPhrase: 6, hardPhrase: 11 };
+const OPTS = { stableMs: 600, pauseMs: 900, minPhrase: 3, softPhrase: 6, hardPhrase: 11, maxPhraseMs: 60_000 };
 
 function setup() {
   const phrases: string[] = [];
@@ -59,7 +59,7 @@ test('long speech is cut at a natural break, each phrase sent once', () => {
     t += 250;
     s.tick(t);
   }
-  s.final(words.join(' '));
+  s.final(words.join(' '), t);
   assert.equal(phrases.join(' '), words.join(' '), 'nothing lost or repeated');
   assert.ok(phrases.length >= 2, String(phrases));
   assert.ok(phrases.some((p) => p.startsWith('قال')), String(phrases)); // cut before "قال"
@@ -71,9 +71,24 @@ test('final sends only what is left, then starts a fresh sentence', () => {
   const { s, phrases } = setup();
   s.partial('الحمد لله رب', 0);
   s.tick(1000);
-  s.final('الحمد لله رب العالمين');
+  s.final('الحمد لله رب العالمين', 1050);
   assert.deepEqual(phrases, ['الحمد لله رب', 'العالمين']);
   s.partial('الرحمن', 1100);
-  s.final('الرحمن الرحيم');
+  s.final('الرحمن الرحيم', 1300);
   assert.deepEqual(phrases, ['الحمد لله رب', 'العالمين', 'الرحمن الرحيم']);
+});
+
+test('a phrase is cut once its first word was heard maxPhraseMs ago, with when it was heard', () => {
+  const got: [string, number, number][] = [];
+  const s = new Settler((p, a, b) => got.push([p, a, b]), { ...OPTS, maxPhraseMs: 2000 });
+  const words = 'بدأت البحث عن الحقيقة في هذا العالم'.split(' ');
+  for (let i = 1; i <= words.length; i++) {
+    s.partial(words.slice(0, i).join(' '), i * 400);
+    s.tick(i * 400 + 50);
+  }
+  s.tick(2500); // speaker still talking, no pause yet; first word heard at 400 ms
+  assert.equal(got.length, 1, JSON.stringify(got));
+  assert.equal(got[0][1], 400); // first word first heard
+  assert.ok(got[0][0].startsWith('بدأت البحث'), got[0][0]);
+  assert.equal(got[0][2], 400 * got[0][0].split(' ').length); // last word first heard
 });

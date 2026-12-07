@@ -223,6 +223,13 @@ export class FloatBox {
     this.follow();
   }
 
+  setLineAr(id: number, ar: string) {
+    const it = this.items.get(id);
+    const a = it?.el.querySelector('.ar');
+    if (a) a.textContent = ar;
+    this.follow();
+  }
+
   setLineEn(id: number, en: string) {
     const it = this.items.get(id);
     if (it && it.en.textContent !== en) {

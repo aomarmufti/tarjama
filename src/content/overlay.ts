@@ -112,8 +112,14 @@ export class SubtitleOverlay {
     const s = this.ov.style;
     s.left = `${r.left + (r.width - w) / 2}px`;
     s.width = `${w}px`;
-    // sit above YouTube's control bar
-    s.bottom = `${Math.max(8, window.innerHeight - r.bottom + Math.max(48, r.height * 0.1))}px`;
+    // Sit above YouTube's control bar, and above YouTube's own captions when those are on.
+    let bottom = Math.max(8, window.innerHeight - r.bottom + Math.max(48, r.height * 0.1));
+    const cc = document.querySelector<HTMLElement>('.ytp-caption-window-container .caption-window');
+    if (cc && cc.textContent?.trim()) {
+      const c = cc.getBoundingClientRect();
+      if (c.height && c.bottom > r.top && c.top < r.bottom) bottom = Math.max(bottom, window.innerHeight - c.top + 6);
+    }
+    s.bottom = `${bottom}px`;
     this.setArea(this.arEl, arSize, 1.5, 2);
     this.setArea(this.enEl, enSize, 1.3, 2);
   }

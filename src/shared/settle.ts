@@ -18,9 +18,12 @@ export interface SettleOptions {
   softPhrase: number;
   /** At this many shown words, cut anyway. */
   hardPhrase: number;
+  /** A phrase whose first word was heard this long ago is cut (at a natural break if there is one), so captions
+   * never wait for a long sentence to finish. */
+  maxPhraseMs: number;
 }
 
-export const SETTLE_DEFAULTS: SettleOptions = { stableMs: 450, pauseMs: 700, minPhrase: 3, softPhrase: 5, hardPhrase: 9 };
+export const SETTLE_DEFAULTS: SettleOptions = { stableMs: 400, pauseMs: 600, minPhrase: 3, softPhrase: 4, hardPhrase: 8, maxPhraseMs: 2200 };
 
 const norm = (w: string) =>
   w
@@ -44,13 +47,14 @@ const NO_START = new Set(['الله', 'عليه', 'وسلم', 'عنه', 'عنه�
 export class Settler {
   private words: string[] = []; // Google's current sentence
   private since: number[] = []; // when each word last changed
+  private heard: number[] = []; // when a word was first heard at each position (kept through revisions)
   private committed = 0; // words of this sentence already sent as phrases
   private shownEnd = 0; // words of this sentence shown so far (>= committed)
   private lastChange = 0;
 
   constructor(
-    /** A finished phrase, to translate once and keep. */
-    private onPhrase: (text: string) => void,
+    /** A finished phrase, to translate once and keep, with when its first and last words were first heard. */
+    private onPhrase: (text: string, heardFrom: number, heardTo: number) => void,
     private o: SettleOptions = SETTLE_DEFAULTS,
   ) {}
 
@@ -68,6 +72,7 @@ export class Settler {
   partial(text: string, now: number) {
     const w = text.split(/\s+/).filter(Boolean);
     const since = w.map((x, i) => (this.words[i] === x ? this.since[i] : now));
+    this.heard = w.map((_, i) => this.heard[i] ?? now);
     if (w.join(' ') !== this.words.join(' ')) this.lastChange = now;
     this.words = w;
     this.since = since;
@@ -75,11 +80,12 @@ export class Settler {
   }
 
   /** Google finalised the sentence: send whatever of it hasn't been sent. */
-  final(text: string) {
+  final(text: string, now: number) {
     const w = text.split(/\s+/).filter(Boolean);
-    const rest = w.slice(this.committed);
+    const from = this.committed;
+    const heard = w.map((_, i) => this.heard[i] ?? now);
     this.reset();
-    if (rest.length) this.onPhrase(rest.join(' '));
+    if (w.length > from) this.onPhrase(w.slice(from).join(' '), heard[from], heard[w.length - 1]);
   }
 
   /** Call regularly: words become stable with time, and silence means a pause. */
@@ -90,15 +96,23 @@ export class Settler {
 
   /** Send everything heard so far (pause, or the recognition session ended). */
   flush() {
-    const rest = this.words.slice(this.committed);
-    this.committed = this.shownEnd = this.words.length;
-    if (rest.length) this.onPhrase(rest.join(' '));
+    this.send(this.words.length);
+  }
+
+  /** Send words up to (not including) `cut` as a phrase. */
+  private send(cut: number) {
+    const from = this.committed;
+    if (cut <= from) return;
+    this.committed = cut;
+    this.shownEnd = Math.max(this.shownEnd, cut);
+    this.onPhrase(this.words.slice(from, cut).join(' '), this.heard[from], this.heard[cut - 1]);
   }
 
   /** Forget the sentence in progress (seek, or a new recognition session). */
   reset() {
     this.words = [];
     this.since = [];
+    this.heard = [];
     this.committed = this.shownEnd = 0;
   }
 
@@ -109,7 +123,8 @@ export class Settler {
     for (;;) {
       const end = Math.min(this.shownEnd, this.words.length);
       const n = end - this.committed;
-      if (n < this.o.softPhrase) return;
+      const old = n >= this.o.minPhrase && now - this.heard[this.committed] >= this.o.maxPhraseMs;
+      if (n < this.o.softPhrase && !old) return;
       // Latest natural break among shown words, leaving at least minPhrase before it.
       let cut = -1;
       for (let j = end - 1; j >= this.committed + this.o.minPhrase; j--) {
@@ -119,14 +134,12 @@ export class Settler {
         }
       }
       if (cut < 0) {
-        if (n < this.o.hardPhrase) return;
+        if (n < this.o.hardPhrase && !old) return;
         cut = end;
         // Don't split "صلى الله عليه وسلم" and the like.
         while (cut > this.committed + this.o.minPhrase && cut < this.words.length && NO_START.has(norm(this.words[cut]))) cut--;
       }
-      const text = this.words.slice(this.committed, cut).join(' ');
-      this.committed = cut;
-      this.onPhrase(text);
+      this.send(cut);
     }
   }
 }

@@ -145,7 +145,8 @@ while ((Date.now() - start) / 1000 < seconds) {
   // Calm-display checks: shown words are never rewritten (only added to, or cleared), and the box keeps its size.
   for (const [key, val] of [['ovAr', snap.overlay?.ar ?? ''], ['ovEn', snap.overlay?.en ?? ''], ['floatNow', snap.floatNow]]) {
     const prev = calm.last[key] ?? '';
-    if (prev && val && !val.startsWith(prev) && !prev.startsWith(val) && val.startsWith(prev.slice(0, 8)) && val.length > prev.length * 0.6) calm.rewrites.push(`${key}: "${prev}" → "${val}"`);
+    const core = (t) => t.replace(/[\s.,!?…]+$/, '');
+    if (prev && val && !val.startsWith(core(prev)) && !prev.startsWith(val) && val.startsWith(prev.slice(0, 8)) && val.length > prev.length * 0.6) calm.rewrites.push(`${key}: "${prev}" → "${val}"`);
     calm.last[key] = val;
   }
   const cap = snap.overlay?.en || '';
@@ -160,6 +161,7 @@ while ((Date.now() - start) / 1000 < seconds) {
     const prev = seen.get(sg.id);
     if (!prev) seen.set(sg.id, { ...sg, arAt: snap.t, enAt: sg.en ? snap.t : null });
     else if (!prev.enAt && sg.en) Object.assign(prev, sg, { enAt: snap.t });
+    else Object.assign(prev, { meta: sg.meta, ar: sg.ar, en: sg.en }); // lag and joined words arrive later
   }
   const el = Math.round((Date.now() - start) / 1000);
   if (shots.has(el)) { shots.delete(el); await page.screenshot({ path: `${outDir}/3-live-${el}s.png` }); }
