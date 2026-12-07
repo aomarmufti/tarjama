@@ -28,9 +28,9 @@ export interface SettleOptions {
 
 export const SETTLE_DEFAULTS: SettleOptions = { stableMs: 400, pauseMs: 600, minPhrase: 3, softPhrase: 4, hardPhrase: 8, maxPhraseMs: 2200 };
 
-/** For streaming English: words settle fast, and phrases (the translator's context) can be longer, because the
- * English appears word by word while the phrase is still being spoken. */
-export const STREAM_SETTLE: SettleOptions = { stableMs: 350, pauseMs: 600, minPhrase: 3, softPhrase: 6, hardPhrase: 14, maxPhraseMs: 5000, cutAtShown: true };
+/** For streaming English: words settle fast; a phrase is about one caption line, and its English appears word by
+ * word while it's still being spoken. */
+export const STREAM_SETTLE: SettleOptions = { stableMs: 300, pauseMs: 550, minPhrase: 3, softPhrase: 5, hardPhrase: 10, maxPhraseMs: 3500, cutAtShown: true };
 
 const norm = (w: string) =>
   w

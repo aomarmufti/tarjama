@@ -154,10 +154,9 @@ export class SubtitleOverlay {
     this.ov.classList.toggle('hide', !(this.enabled && this.visible));
   }
 
-  /** Lines per language: 2 of English and 1 of Arabic live (2 of Arabic if that's all that's shown). */
-  private rows(kind: 'ar' | 'en') {
-    if (kind === 'en') return 2;
-    return this.mode === 'roll' && this.showLangs === 'both' ? 1 : 2;
+  /** Lines per language: live captions are one line each (one phrase at a time); whole captions get two. */
+  private rows(_kind: 'ar' | 'en') {
+    return this.mode === 'roll' ? 1 : 2;
   }
 
   private reparent() {
@@ -179,8 +178,8 @@ export class SubtitleOverlay {
     s.width = `${w}px`;
     // Sit above YouTube's control bar, and above YouTube's own captions when those are on.
     let bottom = Math.max(8, window.innerHeight - r.bottom + Math.max(48, r.height * 0.1));
-    const cc = document.querySelector<HTMLElement>('.ytp-caption-window-container .caption-window');
-    if (cc && cc.textContent?.trim()) {
+    for (const cc of document.querySelectorAll<HTMLElement>('.ytp-caption-segment, .caption-window')) {
+      if (!cc.textContent?.trim()) continue;
       const c = cc.getBoundingClientRect();
       if (c.height && c.bottom > r.top && c.top < r.bottom) bottom = Math.max(bottom, window.innerHeight - c.top + 6);
     }

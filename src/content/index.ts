@@ -519,10 +519,9 @@ async function main() {
   // Google returns its first guess at a word roughly this long after it's spoken (an estimate: it can't be measured
   // from here). Added to every "behind" figure so the number shown is honest, and used to time saved lines.
   const RECOGNITION_DELAY = 0.5;
-  type Unit = { agree: Agreement; seg: Segment | null; prevHeard?: number; arShown: number; endsSentence: boolean; lags: number[] };
-  const newUnit = (): Unit => ({ agree: new Agreement(), seg: null, arShown: 0, endsSentence: false, lags: [] });
+  type Unit = { agree: Agreement; seg: Segment | null; prevHeard?: number; arShown: number; arStarted: boolean; enStarted: boolean; lags: number[] };
+  const newUnit = (): Unit => ({ agree: new Agreement(), seg: null, arShown: 0, arStarted: false, enStarted: false, lags: [] });
   let openUnit = newUnit(); // the phrase being spoken now
-  let settlerFinalizing = false; // Google is ending its sentence (the phrase finished now ends a sentence)
   let lastUnit: Unit | null = null; // the phrase finished last
   let lastUnitAt = 0;
   let instantId = 0;
@@ -538,7 +537,7 @@ async function main() {
     const u = openUnit;
     const w = shown ? shown.split(' ') : [];
     if (w.length > u.arShown) {
-      rollAr(w.slice(u.arShown));
+      rollAr(u, w.slice(u.arShown));
       u.arShown = w.length;
       if (shown !== streamAsked) {
         streamAsked = shown;
@@ -549,27 +548,33 @@ async function main() {
     floatBox.setNow(shown, u.agree.shown.join(' '));
   }
 
-  // On the video: a fixed-size box; words are added at the end of the bottom line, full lines roll up.
-  let arBreak = false; // start the next Arabic / English on a fresh line (a new sentence)
-  let enBreak = false;
+  // On the video: one line of Arabic and one of English in a fixed-size box. Each phrase gets a fresh line (the
+  // previous one disappears), so the caption is always what's being said now; it fades out when the speaker stops.
   let lastRollAt = 0;
-  function rollAr(w: string[]) {
+  let enLine = { at: 0, words: 0 }; // the English line on screen: when it started, how many words
+  function rollAr(u: Unit, w: string[]) {
     if (!w.length) return;
-    overlay.rollAppend('ar', w, arBreak);
-    arBreak = false;
+    overlay.rollAppend('ar', w, !u.arStarted);
+    u.arStarted = true;
     lastRollAt = performance.now();
   }
-  function rollEn(w: string[]) {
+  function rollEn(u: Unit, w: string[]) {
     if (!w.length) return;
-    overlay.rollAppend('en', w, enBreak);
-    enBreak = false;
-    lastRollAt = performance.now();
+    const now = performance.now();
+    // A new phrase starts a new line, unless the line on screen is a word or two that just appeared.
+    const fresh = !u.enStarted && !(enLine.words <= 3 && now - enLine.at < 1500);
+    overlay.rollAppend('en', w, fresh);
+    u.enStarted = true;
+    if (fresh || !enLine.at) enLine = { at: now, words: 0 };
+    enLine.words += w.length;
+    lastRollAt = now;
   }
   function renderInstantOverlay(): boolean {
     if (!instant || !running) return false;
-    if (lastRollAt && performance.now() - lastRollAt > 6000) {
+    if (lastRollAt && performance.now() - lastRollAt > 3000 && !settler.pending) {
       overlay.rollClear(); // the speaker stopped: fade out
       lastRollAt = 0;
+      enLine = { at: 0, words: 0 };
     }
     return true;
   }
@@ -603,7 +608,7 @@ async function main() {
         const agreedHeard = want.unit.prevHeard;
         want.unit.prevHeard = want.heard;
         if (add.length) {
-          rollEn(add);
+          rollEn(want.unit, add);
           if (agreedHeard !== undefined) noteUnitLag(want.unit, agreedHeard);
           floatBox.setNow(settler.shown, want.unit.agree.shown.join(' '));
         }
@@ -616,9 +621,8 @@ async function main() {
   function applyFinal(f: Final, en: string) {
     const u = f.unit;
     const add = u.agree.final(en);
-    rollEn(add);
+    rollEn(u, add);
     if (add.length) noteUnitLag(u, f.heardTo);
-    if (u.endsSentence && !finals.some((x) => x.unit === u)) enBreak = true;
     const s = u.seg;
     if (s) {
       s.en = en; // the transcript keeps the best (whole-phrase) translation
@@ -856,9 +860,7 @@ async function main() {
         showLiveWords();
       },
       onFinal: (text) => {
-        settlerFinalizing = true;
         settler.final(text, performance.now());
-        settlerFinalizing = false;
         showLiveWords();
       },
       onFatal: (message) => {
@@ -899,8 +901,8 @@ async function main() {
     finals.length = 0;
     streamWant = null;
     streamAsked = '';
-    arBreak = enBreak = false;
     lastRollAt = 0;
+    enLine = { at: 0, words: 0 };
     floatBox.setNow('', '');
     overlay.rollClear();
   }
@@ -912,23 +914,19 @@ async function main() {
     streamAsked = '';
     streamWant = null;
     const w = text.split(' ');
-    rollAr(w.slice(u.arShown)); // words not yet shown (heard just before a pause)
+    rollAr(u, w.slice(u.arShown)); // words not yet shown (heard just before a pause)
     const now = performance.now();
-    const sentenceEnd = settlerFinalizing;
-    if (sentenceEnd) arBreak = true;
     // A word or two left at a pause means little alone ("من" → "Who?"): it joins the phrase before it, which is
     // translated again as a whole (only words that add to what's shown appear).
     const prev = lastUnit;
     if (prev?.seg && !u.agree.shown.length && words(text) <= 2 && now - lastUnitAt < 3000 && words(prev.seg.ar) + words(text) <= 16) {
       prev.seg.ar = `${prev.seg.ar} ${text}`;
-      prev.endsSentence = prev.endsSentence || sentenceEnd;
       lastUnitAt = now;
       renderSeg(prev.seg);
       floatBox.setLineAr(prev.seg.id, prev.seg.ar);
       queueFinal({ unit: prev, ar: prev.seg.ar, heardTo });
       return;
     }
-    u.endsSentence = sentenceEnd;
     lastUnit = u;
     lastUnitAt = now;
     // Video time when the first and last words were spoken (heard, less Google's delay).
