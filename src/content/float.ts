@@ -43,15 +43,20 @@ const CSS = /* css */ `
   background: rgba(255,255,255,0.05); color: #f2f7f5; font: 700 11px ${UI_FONT}; cursor: pointer;
 }
 .bar button:hover { background: rgba(255,255,255,0.12); }
-.lines { flex: 1; overflow-y: auto; padding: 8px 14px 10px; scroll-behavior: smooth; }
+.lines {
+  flex: 1; overflow-y: auto; padding: 8px 14px 10px; scroll-behavior: smooth;
+  /* older lines fade out at the top instead of being cut through the middle */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 36px); mask-image: linear-gradient(to bottom, transparent 0, #000 36px);
+}
 .lines::-webkit-scrollbar { width: 6px; }
 .lines::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 6px; }
 .line { padding: 5px 0; opacity: .55; transition: opacity .2s; }
 .line.last, .line.now { opacity: 1; }
 .ar { font-family: ${AR_FONT}; direction: rtl; text-align: right; line-height: 1.6; color: #fff; }
 .en { line-height: 1.4; color: #f4e3b5; }
-.now .ar { color: rgba(255,255,255,0.78); }
-.now .en { color: rgba(244,227,181,0.8); }
+/* New words and translations fade in where they'll stay: nothing is rewritten once it's on screen. */
+.fresh { animation: fresh .35s ease-out; }
+@keyframes fresh { from { opacity: 0; } to { opacity: 1; } }
 .now:empty, .ar:empty, .en:empty { display: none; }
 .box[data-show="en"] .ar, .box[data-show="ar"] .en { display: none; }
 .hint { color: #93a8a1; font-size: 13px; padding: 6px 0; }
@@ -183,7 +188,11 @@ export class FloatBox {
 
   /** The sentence being spoken right now (changes as more words arrive). */
   setNow(ar: string, en: string) {
-    if (this.nowAr.textContent !== ar) this.nowAr.textContent = ar;
+    const had = this.nowAr.textContent || '';
+    if (had !== ar) {
+      if (had && ar.startsWith(had)) this.nowAr.append(fresh(ar.slice(had.length))); // only the new words fade in
+      else this.nowAr.replaceChildren(...(ar ? [fresh(ar)] : []));
+    }
     if (this.nowEn.textContent !== en) this.nowEn.textContent = en;
     if (ar) this.hint.remove();
     this.follow();
@@ -216,7 +225,12 @@ export class FloatBox {
 
   setLineEn(id: number, en: string) {
     const it = this.items.get(id);
-    if (it) it.en.textContent = en;
+    if (it && it.en.textContent !== en) {
+      it.en.textContent = en;
+      it.en.classList.remove('fresh');
+      void it.en.offsetWidth;
+      it.en.classList.add('fresh');
+    }
     this.follow();
   }
 
@@ -229,4 +243,11 @@ export class FloatBox {
   private follow() {
     if (this.stickBottom) this.lines.scrollTop = this.lines.scrollHeight;
   }
+}
+
+function fresh(text: string) {
+  const s = document.createElement('span');
+  s.className = 'fresh';
+  s.textContent = text;
+  return s;
 }

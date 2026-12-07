@@ -183,12 +183,13 @@ export const OVERLAY_CSS = /* css */ `
 }
 .ov.hide { opacity: 0; }
 .box {
-  max-width: 100%; padding: 8px 16px 9px; border-radius: 14px; text-align: center;
+  box-sizing: border-box; max-width: 100%; padding: 8px 18px 9px; border-radius: 14px;
   background: rgba(8, 12, 11, 0.62);
   backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
   box-shadow: 0 8px 24px rgba(0,0,0,0.25);
 }
-.ar { font-family: ${AR_FONT}; direction: rtl; color: #fff; line-height: 1.6; text-shadow: 0 1px 2px rgba(0,0,0,0.6); }
-.en { font-family: ${UI_FONT}; color: #f4e3b5; line-height: 1.4; margin-top: 2px; text-shadow: 0 1px 2px rgba(0,0,0,0.6); }
-.en:empty { display: none; }
+/* Each language starts at its reading edge (Arabic right, English left), so new words are added on the end
+   without the line sliding sideways, and each area has a fixed height so the box never changes size. */
+.ar { font-family: ${AR_FONT}; direction: rtl; text-align: right; color: #fff; line-height: 1.6; overflow: hidden; text-shadow: 0 1px 2px rgba(0,0,0,0.6); }
+.en { font-family: ${UI_FONT}; text-align: left; color: #f4e3b5; line-height: 1.4; margin-top: 2px; overflow: hidden; text-shadow: 0 1px 2px rgba(0,0,0,0.6); }
 `;
