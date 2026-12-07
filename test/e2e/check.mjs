@@ -21,8 +21,10 @@ const page = await ctx.newPage();
 page.on('console', (m) => { if (m.type() === 'error') console.log('[console error]', m.text()); });
 await page.goto(`chrome-extension://${id}/check.html`);
 await page.waitForTimeout(1500);
-const labels = await page.locator('.test').all();
-for (const [i, q] of ['fast', 'balanced', 'best'].entries()) await labels[i].locator('input').setChecked(only.includes(q));
+for (const row of await page.locator('.test').all()) {
+  const q = (await row.locator('.name').textContent()).split(' ')[0].toLowerCase();
+  await row.locator('input').setChecked(only.includes(q));
+}
 await page.click('#run');
 await page.waitForFunction(() => document.body.dataset.done === '1', null, { timeout: 40 * 60 * 1000, polling: 2000 });
 console.log(await page.evaluate(() => [...document.querySelectorAll('.fact')].map((f) => f.innerText.replace('\n', ': ')).join('\n')));

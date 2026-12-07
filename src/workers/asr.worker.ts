@@ -1,6 +1,6 @@
 // Speech recognition worker: Whisper via transformers.js (WebGPU when available, otherwise WASM).
 import { pipeline } from '@huggingface/transformers';
-import { configureTransformers, progressTracker } from './common';
+import { configureTransformers, progressTracker, watchGpu } from './common';
 import { cleanTranscript } from '../shared/text';
 import type { EnginePlan } from '../shared/types';
 
@@ -19,6 +19,8 @@ self.onmessage = async (ev: MessageEvent) => {
         dtype: plan.asrDtype as any,
         progress_callback: onProgress,
       });
+      if (plan.device === 'webgpu') await watchGpu();
+      (self as any).postMessage({ type: 'progress', progress: 1, file: '', stage: 'warmup' });
       // Warm up so the first real chunk isn't slow (compiles WebGPU shaders).
       await asr(new Float32Array(16000), { language: 'arabic', task: 'transcribe', max_new_tokens: 4 });
       (self as any).postMessage({ type: 'loaded' });

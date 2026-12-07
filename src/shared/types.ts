@@ -2,6 +2,9 @@
 
 export type Quality = 'auto' | 'fast' | 'balanced' | 'best';
 
+/** Where Whisper runs. Unset = decided automatically from the hardware. */
+export type DevicePref = 'gpu' | 'cpu';
+
 /** Dialect choice; maps to NLLB source-language codes for translation. */
 export type Dialect = 'msa' | 'egyptian' | 'levantine' | 'gulf' | 'iraqi' | 'maghrebi';
 
@@ -27,6 +30,8 @@ export interface Settings {
   tabY: number;
   /** In Auto mode: highest level this computer kept up with last time (learned automatically). */
   autoCap?: Exclude<Quality, 'auto'>;
+  /** Graphics card or CPU: set by the speed test, or learned when the graphics card stalls. */
+  device?: DevicePref;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -52,7 +57,7 @@ export interface EnginePlan {
 
 // content -> offscreen
 export type ToEngine =
-  | { type: 'init'; quality: Quality; needMt: boolean; cap?: Exclude<Quality, 'auto'>; betterMt: boolean }
+  | { type: 'init'; quality: Quality; needMt: boolean; cap?: Exclude<Quality, 'auto'>; betterMt: boolean; device?: DevicePref }
   | { type: 'chunk'; id: number; pcm16: string; t0: number; t1: number; dialect: Dialect; needMt: boolean }
   | { type: 'translate'; id: number; text: string; dialect: Dialect };
 
@@ -61,4 +66,6 @@ export type FromEngine =
   | { type: 'status'; stage: 'loading' | 'ready' | 'error'; message: string; progress?: number; plan?: EnginePlan }
   | { type: 'asr'; id: number; text: string; ms: number }
   | { type: 'mt'; id: number; text: string; ms: number }
-  | { type: 'busy'; queued: number };
+  | { type: 'busy'; queued: number }
+  /** The engine gave up on the graphics card (stalled, crashed or far too slow) and moved to another setup. */
+  | { type: 'fallback'; device: DevicePref; level: Exclude<Quality, 'auto'>; message: string };
