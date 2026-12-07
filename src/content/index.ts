@@ -2,6 +2,8 @@
 import { encodePcm16, VadChunker } from '../shared/audio';
 import { DEFAULT_SETTINGS, DIALECTS, type EnginePlan, type FromEngine, type Quality, type Settings } from '../shared/types';
 import { VideoAudioCapture } from './capture';
+import { DEFAULT_FLOAT, FloatBox } from './float';
+import { InstantRecognizer, instantSupported } from './instant';
 import { SubtitleOverlay } from './overlay';
 import { PANEL_CSS } from './styles';
 
@@ -92,7 +94,7 @@ async function main() {
   const panel = el('div', 'panel');
   const head = el('div', 'head');
   head.append(el('div', 'logo', 'ت'));
-  const titles = el('div', 'titles', `<div class="title">Tarjama</div><div class="subtitle">Live Arabic → English · on-device</div>`);
+  const titles = el('div', 'titles', `<div class="title">Tarjama</div><div class="subtitle">Live Arabic → English</div>`);
   const gearBtn = el('button', 'icon-btn', icons.gear);
   gearBtn.title = 'Settings';
   const closeBtn = el('button', 'icon-btn', icons.close);
@@ -128,11 +130,18 @@ async function main() {
   dialectSel.value = settings.dialect;
   row.append(goBtn, dialectSel);
   const toggles = el('div', 'toggles');
-  const lag = el('span', 'lag', 'Runs free on this computer');
-  const ccSwitch = el('label', 'switch', `<span>Subtitles on video</span><input type="checkbox"><span class="track"></span>`);
+  const idleLag = () => (settings.engine === 'instant' ? 'Instant: words appear as spoken' : 'Runs free on this computer');
+  const lag = el('span', 'lag', idleLag());
+  const floatSwitch = el('label', 'switch', `<span>Floating box</span><input type="checkbox"><span class="track"></span>`);
+  const floatInput = floatSwitch.querySelector('input')!;
+  floatInput.checked = settings.showFloat;
+  const ccSwitch = el('label', 'switch', `<span>On video</span><input type="checkbox"><span class="track"></span>`);
   const ccInput = ccSwitch.querySelector('input')!;
   ccInput.checked = settings.showOverlay;
-  toggles.append(lag, ccSwitch);
+  const switches = el('div', 'row');
+  switches.style.gap = '14px';
+  switches.append(floatSwitch, ccSwitch);
+  toggles.append(lag, switches);
   foot.append(row, toggles);
 
   // Settings sheet
@@ -171,11 +180,44 @@ async function main() {
       void start();
     }
   };
+  const engineCtl = el('div', 'seg-ctl');
+  engineCtl.style.gridTemplateColumns = '1fr 1fr';
+  for (const [id, label] of [['instant', 'Instant (online)'], ['private', 'Private (this computer)']] as const) {
+    const b = el('button', settings.engine === id ? 'on' : '', label);
+    b.dataset.engine = id;
+    engineCtl.append(b);
+  }
+  const engineHint = el('p', 'hint');
+  const privateOnly = el('div');
+  const privacyLine = el('div', 'privacy');
+  const renderEngine = () => {
+    engineCtl.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.engine === settings.engine));
+    engineHint.innerHTML =
+      settings.engine === 'instant'
+        ? "<b>Instant</b> uses Chrome's speech recognition, like Google Translate: words appear while they're spoken, even on a slow computer. The video's sound is sent to Google for this. Translation still happens on your computer."
+        : '<b>Private</b> runs the Whisper speech model on your computer: nothing is uploaded, but subtitles arrive a few seconds after the speech (more on slower computers).';
+    privateOnly.style.display = settings.engine === 'private' ? '' : 'none';
+    privacyLine.innerHTML =
+      settings.engine === 'instant'
+        ? `${icons.lock}<span>Instant mode sends the video's sound to Google's speech service. Switch to Private to keep everything on this computer. Free either way.</span>`
+        : `${icons.lock}<span>Everything runs on this computer. Audio and text are never uploaded, and it costs nothing.</span>`;
+    if (!running) lag.textContent = idleLag();
+  };
+  engineCtl.onclick = (e) => {
+    const b = (e.target as HTMLElement).closest('button');
+    if (!b) return;
+    settings.engine = b.dataset.engine as Settings['engine'];
+    save();
+    renderEngine();
+    if (running) {
+      stop();
+      void start();
+    }
+  };
   const clearBtn = el('button', 'ghost', 'Clear saved transcript for this video');
   const checkBtn = el('button', 'ghost', 'Check my computer: which setting runs live?');
   checkBtn.onclick = () => chrome.runtime.sendMessage({ type: 'open-check' });
-  sheet.append(
-    sheetHead,
+  privateOnly.append(
     el(
       'p',
       'hint',
@@ -183,11 +225,18 @@ async function main() {
     ),
     segCtl,
     checkBtn,
+  );
+  sheet.style.overflowY = 'auto';
+  sheet.append(
+    sheetHead,
+    engineCtl,
+    engineHint,
+    privateOnly,
     chromeField,
     el('p', 'hint', 'Chrome\'s translator runs on your computer and is very fast. When it isn\'t ready, Tarjama uses its own quick translator, or a slower dialect-aware one (NLLB) if you turn that on.'),
     betterField,
     clearBtn,
-    el('div', 'privacy', `${icons.lock}<span>Everything runs on this computer. Audio and text are never uploaded, and it costs nothing.</span>`),
+    privacyLine,
   );
 
   panel.append(head, status, progress, notice, feed, foot, sheet);
@@ -197,6 +246,28 @@ async function main() {
 
   const overlay = new SubtitleOverlay(findVideo);
   overlay.setEnabled(settings.showOverlay);
+  const floatBox = new FloatBox(
+    { ...DEFAULT_FLOAT, ...(settings.float || {}) },
+    (p) => {
+      settings.float = { ...p };
+      save();
+    },
+    () => {
+      settings.showFloat = false;
+      floatInput.checked = false;
+      save();
+      updateFloat();
+    },
+    findVideo,
+  );
+  function updateFloat() {
+    floatBox.setVisible(settings.showFloat && (running || segments.length > 0));
+  }
+  floatInput.onchange = () => {
+    settings.showFloat = floatInput.checked;
+    save();
+    updateFloat();
+  };
 
   // ---------------- Tab: click to open, drag to move ----------------
   const placeTab = () => (tab.style.top = `calc(${(settings.tabY * 100).toFixed(2)}vh - 68px)`);
@@ -245,6 +316,7 @@ async function main() {
     const next = area === 'local' ? (changes.settings?.newValue as Partial<Settings> | undefined) : undefined;
     if (!next) return;
     settings.quality = next.quality ?? settings.quality;
+    settings.engine = next.engine ?? settings.engine;
     settings.device = next.device;
     settings.autoCap = next.autoCap;
     segCtl.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.q === settings.quality));
@@ -258,6 +330,10 @@ async function main() {
   dialectSel.onchange = () => {
     settings.dialect = dialectSel.value as Settings['dialect'];
     save();
+    if (running && instant) {
+      stop();
+      void start();
+    }
   };
   chromeTrInput.onchange = () => {
     settings.useChromeTranslator = chromeTrInput.checked;
@@ -300,6 +376,8 @@ async function main() {
     const got = await chrome.storage.local.get(k);
     segments = ((got[k] as Omit<Segment, "id">[] | undefined) || []).map((s: Omit<Segment, 'id'>) => ({ ...s, id: ++segId }));
     renderAll();
+    floatBox.clear();
+    updateFloat();
   }
   let saveTimer = 0;
   function saveCache() {
@@ -379,9 +457,11 @@ async function main() {
     if (!v) return;
     const t = v.currentTime;
     let cur = segments.find((s) => t >= s.t0 - 0.15 && t <= s.t1 + 0.6);
-    if (!cur && running && performance.now() - lastLiveAt < 7000) cur = segments.find((s) => s.id === lastLiveId);
-    if (cur) overlay.show(cur.ar, cur.en ?? '');
+    if (!cur && running && performance.now() - lastLiveAt < (instant ? 4000 : 7000)) cur = segments.find((s) => s.id === lastLiveId);
+    if (instant && liveAr) overlay.show(tail(liveAr, 110), tail(liveEn, 150)); // words as they're spoken
+    else if (cur) overlay.show(tail(cur.ar, 160), tail(cur.en ?? '', 220));
     else overlay.clear();
+    if (!running) floatBox.setNow(cur?.ar ?? '', cur?.en ?? '');
     const id = cur?.id ?? -1;
     if (id !== currentId) {
       segEls.get(currentId)?.classList.remove('current');
@@ -398,6 +478,12 @@ async function main() {
   let chunker: VadChunker | null = null;
   let translator: any = null;
   let plan: EnginePlan | null = null;
+  let instant: InstantRecognizer | null = null;
+  // Instant mode: the sentence being spoken right now, and when (media time) it started.
+  let liveAr = '';
+  let liveEn = '';
+  let liveT0: number | null = null;
+  let instantId = 0;
   const pending = new Map<number, Segment>();
   const lags: number[] = [];
   const asrMs: number[] = [];
@@ -489,10 +575,17 @@ async function main() {
       root.dataset.lag = avg.toFixed(2);
     }
     renderSeg(s);
+    if (s.en !== null) floatBox.setLineEn(s.id, s.en);
     saveCache();
   }
 
   function onEngine(msg: FromEngine) {
+    if (msg.type === 'status' && instant) {
+      if (msg.stage === 'error') showNotice(msg.message, true);
+      else if (msg.stage === 'loading' && msg.progress !== undefined && msg.progress < 1) lag.textContent = `Getting translator ready… ${Math.round(msg.progress * 100)}%`;
+      else lag.textContent = idleLag();
+      return;
+    }
     if (msg.type === 'status') {
       if (msg.plan) {
         plan = msg.plan;
@@ -525,6 +618,7 @@ async function main() {
       lastLiveId = s.id;
       lastLiveAt = performance.now();
       insertSeg(s);
+      floatBox.addLine(s.id, s.ar, null);
       pending.set(-msg.id, s); // the engine's 'mt' answer is keyed by chunk id
       if (translator) void translateSeg(s, msg.id);
     } else if (msg.type === 'mt') {
@@ -561,8 +655,125 @@ async function main() {
     goBtn.innerHTML = `${icons.stop}<span>Stop</span>`;
     setState('loading', 'Starting…', 0);
     showNotice('');
+    updateFloat();
 
     await setupChromeTranslator(); // must run first: needs the click's user activation
+    if (settings.engine === 'instant' && instantSupported()) return startInstant(v);
+    return startPrivate(v);
+  }
+
+  /** Chrome's streaming speech recognition on the video's audio; Chrome's (or the bundled) translator for English. */
+  async function startInstant(v: HTMLVideoElement) {
+    engineLbl.textContent = translator ? 'Instant · Chrome translator' : 'Instant';
+    if (!translator) {
+      // No Chrome translator: the engine's bundled translator does the English (finished sentences only).
+      const res = await chrome.runtime.sendMessage({ type: 'ensure-engine' }).catch(() => null);
+      if (!running) return;
+      if (res?.ok) {
+        port = chrome.runtime.connect({ name: 'tarjama-engine' });
+        port.onMessage.addListener(onEngine);
+        port.onDisconnect.addListener(() => (port = null));
+        port.postMessage({ type: 'init', quality: settings.quality, needMt: true, betterMt: settings.betterTranslation, mtOnly: true });
+      }
+    }
+    const rec = new InstantRecognizer(v, settings.dialect, {
+      onPartial: (text) => {
+        if (!text) {
+          setLive('', '');
+          return;
+        }
+        if (!liveAr) liveT0 = Math.max(0, v.currentTime - 1); // the first words were spoken a moment ago
+        setLive(text, text === liveAr ? liveEn : liveEn);
+        translateLive(text);
+        if (root.dataset.state !== 'live') setState('live', 'Listening · instant');
+      },
+      onFinal: (text) => finalLine(v, text),
+      onFatal: (message) => {
+        if (!running || instant !== rec) return;
+        instant = null;
+        setLive('', '');
+        try {
+          port?.disconnect();
+        } catch {
+          /* ignore */
+        }
+        port = null;
+        fallbackNotice = `${message} Using the private on-device engine instead (a few seconds behind).`;
+        showNotice(fallbackNotice, true);
+        void startPrivate(v);
+      },
+    });
+    instant = rec;
+    floatBox.setLive(true);
+    await rec.start();
+    if (!running || instant !== rec) return;
+    setState('live', 'Listening · instant');
+    lag.textContent = idleLag();
+    v.addEventListener('seeking', onSeek);
+  }
+
+  function setLive(ar: string, en: string) {
+    liveAr = ar;
+    liveEn = en;
+    if (!ar) liveT0 = null;
+    floatBox.setNow(ar, en);
+  }
+
+  // Translate the sentence in progress as it grows: always the newest words, one request at a time.
+  let liveWant = '';
+  let liveBusy = false;
+  async function translateLive(text: string) {
+    liveWant = text;
+    if (liveBusy || !translator) return;
+    liveBusy = true;
+    try {
+      let done = '';
+      while (liveWant && liveWant !== done) {
+        const t = liveWant;
+        try {
+          const en = await translator.translate(t);
+          if (liveAr === t || (liveAr && liveAr.startsWith(t))) setLive(liveAr, en);
+        } catch {
+          /* the final sentence gets translated anyway */
+        }
+        done = t;
+      }
+    } finally {
+      liveBusy = false;
+    }
+  }
+
+  function finalLine(v: HTMLVideoElement, text: string) {
+    const t1 = v.currentTime;
+    const t0 = Math.min(liveT0 ?? Math.max(0, t1 - Math.min(8, 0.35 * text.split(/\s+/).length + 0.5)), t1 - 0.2);
+    const enSoFar = liveEn;
+    setLive('', '');
+    if (covered(t0, t1)) return; // already in the saved transcript
+    const s: Segment = { id: ++segId, t0: Math.max(0, t0), t1, ar: text, en: null };
+    segments.push(s);
+    lastLiveId = s.id;
+    lastLiveAt = performance.now();
+    insertSeg(s);
+    floatBox.addLine(s.id, s.ar, enSoFar || null);
+    const id = ++instantId;
+    if (translator) {
+      void translator.translate(text).then(
+        (en: string) => {
+          s.en = en;
+          finishSeg(s, 0);
+        },
+        () => {},
+      );
+    } else if (port) {
+      pending.set(-id, s);
+      port.postMessage({ type: 'translate', id, text, dialect: settings.dialect });
+    }
+  }
+
+  /** Whisper on this computer (the original engine). */
+  async function startPrivate(v: HTMLVideoElement) {
+    engineLbl.textContent = '';
+    floatBox.setLive(true);
     const res = await chrome.runtime.sendMessage({ type: 'ensure-engine' }).catch((e) => ({ ok: false, error: String(e) }));
     if (!running) return;
     if (!res?.ok) {
@@ -617,11 +828,18 @@ async function main() {
     v.addEventListener('pause', onPause);
   }
 
-  const onSeek = () => chunker?.reset();
+  const onSeek = () => {
+    chunker?.reset();
+    if (instant) setLive('', '');
+  };
   const onPause = () => chunker?.flush();
 
   function stop() {
     running = false;
+    instant?.stop();
+    instant = null;
+    setLive('', '');
+    floatBox.setLive(false);
     const v = findVideo();
     v?.removeEventListener('seeking', onSeek);
     v?.removeEventListener('pause', onPause);
@@ -638,7 +856,8 @@ async function main() {
     goBtn.className = 'go';
     goBtn.innerHTML = `${icons.play}<span>Start translating</span>`;
     setState('idle', segments.length ? 'Paused: press Start to continue' : 'Ready when you are');
-    lag.textContent = 'Runs free on this computer';
+    lag.textContent = idleLag();
+    updateFloat();
   }
 
   goBtn.onclick = () => (running ? stop() : void start());
@@ -653,7 +872,17 @@ async function main() {
     lags.length = 0;
     void loadCache();
     capture?.refresh();
+    void instant?.refresh();
   }, 1000);
 
+  renderEngine();
   await loadCache();
+}
+
+/** The end of a long line, cut at a word, so subtitles never grow past a couple of lines. */
+function tail(text: string, max: number) {
+  if (text.length <= max) return text;
+  const cut = text.slice(-max);
+  const sp = cut.indexOf(' ');
+  return `… ${sp > 0 && sp < 30 ? cut.slice(sp + 1) : cut}`;
 }

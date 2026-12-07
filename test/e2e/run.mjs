@@ -1,5 +1,5 @@
 // End-to-end test: loads the built extension in Chromium, plays an Arabic video, records live subtitles.
-// Usage: node test/e2e/run.mjs [--quality auto|fast|balanced|best] [--device gpu|cpu] [--webgpu] [--seconds N]
+// Usage: node test/e2e/run.mjs [--engine instant|private] [--fake-speech] [--quality auto|fast|balanced|best] [--device gpu|cpu] [--webgpu] [--seconds N]
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -50,9 +50,27 @@ page.on('pageerror', (e) => log.push(`[page error] ${e.message}`));
 let [sw] = ctx.serviceWorkers();
 if (!sw) sw = await ctx.waitForEvent('serviceworker');
 const device = arg('--device', undefined); // gpu | cpu: force where Whisper runs
-await sw.evaluate(([q, d]) => chrome.storage.local.set({ settings: { quality: q, ...(d ? { device: d } : {}) } }), [quality, device]);
+const engine = arg('--engine', 'instant'); // instant | private
+await sw.evaluate(([q, d, e]) => chrome.storage.local.set({ settings: { quality: q, engine: e, ...(d ? { device: d } : {}) } }), [quality, device, engine]);
 
 await page.goto('http://localhost:8765/watch.html');
+// --fake-speech: script Chrome's speech recognition (this Chromium has no Google speech keys) to test instant mode.
+if (process.argv.includes('--fake-speech')) {
+  await page.evaluate(() => {
+    const words = 'وهذا أمر ينبغي للعاقل أن يضبط نفسه بالمحصول من الكلام'.split(' ');
+    const script = [];
+    for (let k = 0; k < 20; k++) {
+      const t = k * 6.6;
+      words.forEach((_, i) => script.push({ at: t + 0.5 + i * 0.5, text: words.slice(0, i + 1).join(' '), final: false }));
+      script.push({ at: t + 0.6 + words.length * 0.5, text: words.join(' '), final: true });
+    }
+    const el = document.createElement('script');
+    el.type = 'application/json';
+    el.id = 'tarjama-test-speech';
+    el.textContent = JSON.stringify(script);
+    document.body.append(el);
+  });
+}
 const tab = page.locator('tarjama-panel .tab');
 await tab.waitFor();
 await page.waitForTimeout(800);
