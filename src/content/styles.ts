@@ -183,13 +183,11 @@ export const OVERLAY_CSS = /* css */ `
 }
 .ov.hide { opacity: 0; }
 .box {
-  box-sizing: border-box; max-width: 100%; padding: 8px 18px 9px; border-radius: 14px;
-  background: rgba(8, 12, 11, 0.62);
-  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
-  box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+  box-sizing: border-box; max-width: 100%; padding: 4px 12px 6px; border-radius: 6px; text-align: center;
+  background: rgba(8, 8, 8, 0.75);
 }
-/* Each language starts at its reading edge (Arabic right, English left), so new words are added on the end
-   without the line sliding sideways, and each area has a fixed height so the box never changes size. */
-.ar { font-family: ${AR_FONT}; direction: rtl; text-align: right; color: #fff; line-height: 1.6; overflow: hidden; text-shadow: 0 1px 2px rgba(0,0,0,0.6); }
-.en { font-family: ${UI_FONT}; text-align: left; color: #f4e3b5; line-height: 1.4; margin-top: 2px; overflow: hidden; text-shadow: 0 1px 2px rgba(0,0,0,0.6); }
+/* Like YouTube captions: one short caption at a time, at most 2 lines per language, in a box that fits the text. */
+.ar { font-family: ${AR_FONT}; direction: rtl; color: rgba(255,255,255,0.82); line-height: 1.5; overflow: hidden; }
+.en { font-family: ${UI_FONT}; color: #fff; line-height: 1.3; overflow: hidden; }
+.ar:empty, .en:empty { display: none; }
 `;

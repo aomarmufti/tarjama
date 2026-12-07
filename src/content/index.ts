@@ -528,25 +528,44 @@ async function main() {
     floatBox.setNow(settler.shown, '');
     renderInstantOverlay();
   }
-  // On the video, like TV captions in a fixed box: phrases are added to the current "page" and, when the next one
-  // doesn't fit, the page is turned (cleared) instead of the text sliding or the box growing.
-  let pageAr: string[] = [];
-  let pageEn: string[] = [];
-  let pageAt = 0;
-  const PAGE_IDLE_MS = 7000;
-  function pageAdd(page: string[], kind: 'ar' | 'en', text: string): string[] {
-    pageAt = performance.now();
-    const next = [...page, text];
-    return page.length && !overlay.fits(kind, next.join(' ')) ? [text] : next;
+  // On the video, like YouTube captions: one finished phrase at a time (Arabic with its English), shown whole and
+  // replaced by the next, instead of a growing block of text. The words still settling show in the floating box.
+  let caption: { ar: string; en: string; at: number; hold: number } | null = null;
+  let captionQueue: { ar: string; en: string }[] = [];
+  const words = (t: string) => (t ? t.split(/\s+/).length : 0);
+  function showCaption(ar: string, en: string) {
+    captionQueue.push({ ar, en });
+    renderInstantOverlay();
+  }
+  /** Put the next caption up, but give the current one time to be read first (unless we're falling behind). */
+  function nextCaption() {
+    while (captionQueue.length) {
+      const now = performance.now();
+      const { ar, en } = captionQueue[0];
+      const cur = caption && now - caption.at < caption.hold ? caption : null;
+      const minRead = cur ? Math.min(2500, 900 + 120 * words(cur.en || cur.ar)) : 0;
+      const young = cur && now - cur.at < minRead;
+      // A tiny phrase (a word or two left at the end of a sentence), or one arriving while the current caption is
+      // still being read, joins it if both fit in the box together.
+      const ar2 = cur ? `${cur.ar} ${ar}` : ar;
+      const en2 = cur ? [cur.en, en].filter(Boolean).join(' ') : en;
+      const small = words(en || ar) <= 3 || words(cur?.en || cur?.ar || '') <= 3;
+      const join = cur && (small || young) && overlay.fits('ar', ar2) && overlay.fits('en', en2);
+      if (!join && young && captionQueue.length < 3) return; // wait a moment
+      captionQueue.shift();
+      const c = join ? { ar: ar2, en: en2 } : { ar, en };
+      // On screen until the next caption, or long enough to read once the speaker stops.
+      caption = { ...c, at: join && cur ? cur.at : now, hold: Math.min(7000, 2500 + 300 * words(c.en || c.ar)) };
+      if (join && cur) caption.hold += now - cur.at;
+    }
   }
 
   function renderInstantOverlay(): boolean {
     if (!instant || !running) return false;
-    const live = settler.shown;
-    if (live && pageAr.length && !overlay.fits('ar', [...pageAr, live].join(' '))) pageAr = [];
-    if (!live && performance.now() - pageAt > PAGE_IDLE_MS) pageAr = pageEn = [];
-    const ar = [...pageAr, live].filter(Boolean).join(' ');
-    overlay.show(ar, pageEn.join(' '));
+    nextCaption();
+    if (caption && performance.now() - caption.at > caption.hold) caption = null;
+    if (caption) overlay.show(caption.ar, caption.en);
+    else overlay.clear();
     return true;
   }
   const pending = new Map<number, Segment>();
@@ -641,10 +660,7 @@ async function main() {
     }
     renderSeg(s);
     if (s.en !== null) floatBox.setLineEn(s.id, s.en);
-    if (instant && s.en && running) {
-      pageEn = pageAdd(pageEn, 'en', s.en);
-      renderInstantOverlay();
-    }
+    if (instant && s.en && running && settings.overlayShow !== 'ar') showCaption(s.ar, s.en);
     saveCache();
   }
 
@@ -787,7 +803,8 @@ async function main() {
   function resetLive() {
     settler.reset();
     liveT0 = null;
-    pageAr = pageEn = [];
+    caption = null;
+    captionQueue = [];
     floatBox.setNow('', '');
     renderInstantOverlay();
   }
@@ -804,7 +821,7 @@ async function main() {
     lastLiveAt = performance.now();
     insertSeg(s);
     floatBox.addLine(s.id, s.ar, null);
-    pageAr = pageAdd(pageAr, 'ar', text);
+    if (settings.overlayShow === 'ar') showCaption(text, '');
     const id = ++instantId;
     if (translator) {
       const tr = translator;
