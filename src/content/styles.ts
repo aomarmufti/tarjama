@@ -183,12 +183,18 @@ export const OVERLAY_CSS = /* css */ `
 }
 .ov.hide { opacity: 0; }
 .box {
-  box-sizing: border-box; max-width: 100%; padding: 4px 12px 6px; border-radius: 6px; text-align: center;
+  box-sizing: border-box; max-width: 100%; padding: 6px 16px 8px; border-radius: 8px; text-align: center;
   background: rgba(8, 8, 8, 0.75);
 }
-/* Like YouTube captions: one short caption at a time, at most 2 lines per language, in a box that fits the text. */
-/* Arabic white, English in Tarjama's gold (as in the panel and floating box), so the two read apart at a glance. */
-.ar { font-family: ${AR_FONT}; direction: rtl; color: #fff; line-height: 1.5; overflow: hidden; }
-.en { font-family: ${UI_FONT}; color: #fde68a; line-height: 1.3; overflow: hidden; }
-.ar:empty, .en:empty { display: none; }
+/* Arabic white, English in Tarjama's gold (as in the panel and floating box), so the two read apart at a glance.
+   Each language has a fixed number of lines, so the box is always the same size. */
+.ar { font-family: ${AR_FONT}; direction: rtl; color: #fff; overflow: hidden; }
+.en { font-family: ${UI_FONT}; color: #fde68a; overflow: hidden; }
+/* Live (roll-up) captions: each language starts at its reading edge, so words are added on the end without the
+   line sliding sideways; a finished line never reflows. */
+.roll .ar { text-align: right; }
+.roll .en { text-align: left; }
+.line { white-space: nowrap; overflow: hidden; }
+.fresh { animation: fresh .3s ease-out; }
+@keyframes fresh { from { opacity: 0; } to { opacity: 1; } }
 `;

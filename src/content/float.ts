@@ -193,7 +193,11 @@ export class FloatBox {
       if (had && ar.startsWith(had)) this.nowAr.append(fresh(ar.slice(had.length))); // only the new words fade in
       else this.nowAr.replaceChildren(...(ar ? [fresh(ar)] : []));
     }
-    if (this.nowEn.textContent !== en) this.nowEn.textContent = en;
+    const hadEn = this.nowEn.textContent || '';
+    if (hadEn !== en) {
+      if (hadEn && en.startsWith(hadEn)) this.nowEn.append(fresh(en.slice(hadEn.length)));
+      else this.nowEn.replaceChildren(...(en ? [fresh(en)] : []));
+    }
     if (ar) this.hint.remove();
     this.follow();
   }

@@ -21,9 +21,16 @@ export interface SettleOptions {
   /** A phrase whose first word was heard this long ago is cut (at a natural break if there is one), so captions
    * never wait for a long sentence to finish. */
   maxPhraseMs: number;
+  /** Cut only at the end of the shown words (never leaving shown words for the next phrase): for streaming
+   * translation, where the English shown so far must belong to the phrase being sent. */
+  cutAtShown?: boolean;
 }
 
 export const SETTLE_DEFAULTS: SettleOptions = { stableMs: 400, pauseMs: 600, minPhrase: 3, softPhrase: 4, hardPhrase: 8, maxPhraseMs: 2200 };
+
+/** For streaming English: words settle fast, and phrases (the translator's context) can be longer, because the
+ * English appears word by word while the phrase is still being spoken. */
+export const STREAM_SETTLE: SettleOptions = { stableMs: 350, pauseMs: 600, minPhrase: 3, softPhrase: 6, hardPhrase: 14, maxPhraseMs: 5000, cutAtShown: true };
 
 const norm = (w: string) =>
   w
@@ -61,6 +68,12 @@ export class Settler {
   /** Words shown right now that aren't part of a sent phrase yet (stable, never shrinks until sent). */
   get shown(): string {
     return this.words.slice(this.committed, Math.min(this.shownEnd, this.words.length)).join(' ');
+  }
+
+  /** When the last shown word was first heard (performance.now), or undefined if nothing is shown. */
+  get shownHeardLast(): number | undefined {
+    const end = Math.min(this.shownEnd, this.words.length);
+    return end > this.committed ? this.heard[end - 1] : undefined;
   }
 
   /** Heard but not yet sent (shown or not): lets the caller note when a phrase started. */
@@ -120,6 +133,7 @@ export class Settler {
     let k = Math.max(this.shownEnd, this.committed);
     while (k < this.words.length && now - this.since[k] >= this.o.stableMs) k++;
     this.shownEnd = k;
+    if (this.o.cutAtShown) return this.cutShown(now);
     for (;;) {
       const end = Math.min(this.shownEnd, this.words.length);
       const n = end - this.committed;
@@ -141,5 +155,16 @@ export class Settler {
       }
       this.send(cut);
     }
+  }
+
+  private cutShown(now: number) {
+    const end = Math.min(this.shownEnd, this.words.length);
+    const n = end - this.committed;
+    if (n < this.o.minPhrase) return;
+    const next = this.words[end]; // heard but not settled yet
+    if (next !== undefined && NO_START.has(norm(next))) return; // don't split "صلى الله عليه وسلم"
+    const boundary = next !== undefined && OPENERS.has(norm(next));
+    const old = now - this.heard[this.committed] >= this.o.maxPhraseMs;
+    if ((n >= this.o.softPhrase && boundary) || n >= this.o.hardPhrase || old) this.send(end);
   }
 }
