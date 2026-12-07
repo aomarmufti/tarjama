@@ -1,5 +1,5 @@
 // End-to-end test: loads the built extension in Chromium, plays an Arabic video, records live subtitles.
-// Usage: node test/e2e/run.mjs [--quality auto|fast|balanced|best] [--webgpu] [--seconds N]
+// Usage: node test/e2e/run.mjs [--quality auto|fast|balanced|best] [--device gpu|cpu] [--webgpu] [--seconds N]
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -49,7 +49,8 @@ page.on('pageerror', (e) => log.push(`[page error] ${e.message}`));
 // Pre-seed settings (quality) before the content script reads them.
 let [sw] = ctx.serviceWorkers();
 if (!sw) sw = await ctx.waitForEvent('serviceworker');
-await sw.evaluate((q) => chrome.storage.local.set({ settings: { quality: q } }), quality);
+const device = arg('--device', undefined); // gpu | cpu: force where Whisper runs
+await sw.evaluate(([q, d]) => chrome.storage.local.set({ settings: { quality: q, ...(d ? { device: d } : {}) } }), [quality, device]);
 
 await page.goto('http://localhost:8765/watch.html');
 const tab = page.locator('tarjama-panel .tab');

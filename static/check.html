@@ -23,6 +23,7 @@
   .test .name { font-weight: 700; }
   .test .desc { color: var(--muted); font-size: 13px; grid-column: 2; }
   .test .res { grid-column: 3; grid-row: 1 / span 2; text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+  .test .res small { font-weight: 500; }
   .test .out { grid-column: 2 / span 2; font: 18px/1.7 "Noto Naskh Arabic", "Geeza Pro", "Segoe UI", serif; direction: rtl; text-align: right; color: #fff; }
   .bar { grid-column: 2 / span 2; height: 4px; border-radius: 4px; background: rgba(255,255,255,0.06); overflow: hidden; display: none; }
   .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--gold)); transition: width .3s; }
@@ -46,7 +47,7 @@
     <button class="ghost" id="apply" style="display:none">Use the recommended setting</button>
   </div>
   <div class="verdict" id="verdict"></div>
-  <p class="note">The test transcribes a 6.6-second Arabic sample (classical Arabic, from the ClArTTS corpus). The first run of each model downloads it once (Fast ≈ 80 MB, Balanced ≈ 250 MB, Best ≈ 800 MB); after that it loads from the browser's cache. "Speed" is how much faster than real time the model is: above about 1.5× it keeps up with live speech comfortably.</p>
+  <p class="note">The test transcribes a 6.6-second Arabic sample (classical Arabic, from the ClArTTS corpus). The first run of each model downloads it once (Fast ≈ 80 MB, Balanced ≈ 250 MB, Best ≈ 800 MB); after that it loads from the browser's cache. If you have a graphics card, Fast is tried on both it and the CPU: older built-in graphics are often slower than the CPU. Live translation in other tabs is stopped while the test runs. "Speed" is how much faster than real time the model is: above about 1.5× it keeps up with live speech comfortably.</p>
 </main>
 <script type="module" src="check.js"></script>
 </body>

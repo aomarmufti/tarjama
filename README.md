@@ -28,7 +28,7 @@ The first Start downloads the speech model once (Fast ≈ 80 MB, Balanced ≈ 25
 
 | Setting | Model | Notes |
 |---|---|---|
-| **Auto** (default) | Best if you have a graphics card, otherwise Balanced | Measures its own speed and **steps down automatically** if it can't keep up live, and remembers that for next time |
+| **Auto** (default) | Best on a dedicated graphics card, Balanced on newer built-in graphics, otherwise Fast on the CPU (Balanced with 8+ CPU threads) | Measures its own speed and **steps down automatically** if it can't keep up live, and remembers that for next time |
 | Fast | Whisper base | Quick but rough on dialects |
 | Balanced | Whisper small | Good middle ground |
 | Best | Whisper large-v3-turbo | Much better on Egyptian/Levantine speech; needs a graphics card to be live |
@@ -42,6 +42,10 @@ Measured on a 4-core cloud server **with no graphics card** (worse than a typica
 | Best | 32 s (0.2×) | ❌ needs a graphics card |
 
 The end-to-end test (Egyptian TV speech, Auto mode, same server) settled at **≈ 1.5–4.5 s behind the speech** after Auto stepped down to Fast. On a laptop with a graphics card, Best (turbo) should be several times faster. Run *Check my computer* to see your real numbers.
+
+### Older laptops (built-in Intel graphics)
+
+Older built-in graphics (Intel HD/UHD/Iris, roughly 2015–2020) support WebGPU but are often **slower than the CPU** and can stall on the big model. Tarjama uses the CPU on these by default. If the graphics card ever crashes, stalls while starting, or takes over a minute on a few seconds of speech, Tarjama **switches to the CPU by itself**, tells you, and remembers it. *Check my computer* tests Fast on both the graphics card and the CPU and saves whichever is better.
 
 ## Privacy and cost
 

@@ -240,6 +240,16 @@ async function main() {
     if (m?.type === 'toggle-panel') setOpen(!settings.panelOpen);
   });
 
+  // "Check my computer" (or another tab) may save a new model/device: pick it up so our next save doesn't undo it.
+  chrome.storage.onChanged.addListener((changes, area) => {
+    const next = area === 'local' ? (changes.settings?.newValue as Partial<Settings> | undefined) : undefined;
+    if (!next) return;
+    settings.quality = next.quality ?? settings.quality;
+    settings.device = next.device;
+    settings.autoCap = next.autoCap;
+    segCtl.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.q === settings.quality));
+  });
+
   ccInput.onchange = () => {
     settings.showOverlay = ccInput.checked;
     overlay.setEnabled(settings.showOverlay);
@@ -394,6 +404,7 @@ async function main() {
 
   // Auto mode: if the model can't keep up with live speech, step down a level (and remember it).
   const speeds: number[] = [];
+  let fallbackNotice = '';
   function checkSpeed(speed: number) {
     speeds.push(speed);
     if (speeds.length > 4) speeds.shift();
@@ -408,7 +419,7 @@ async function main() {
     settings.autoCap = next;
     save();
     speeds.length = 0;
-    port.postMessage({ type: 'init', quality: 'auto', cap: next, needMt: !translator, betterMt: settings.betterTranslation });
+    port.postMessage({ type: 'init', quality: 'auto', cap: next, needMt: !translator, betterMt: settings.betterTranslation, device: settings.device });
   }
 
   function covered(t0: number, t1: number) {
@@ -490,7 +501,11 @@ async function main() {
       if (msg.stage === 'loading') setState('loading', msg.message, msg.progress);
       else if (msg.stage === 'ready') {
         setState('live', translator ? 'Listening · Chrome translator' : 'Listening');
-        showNotice('');
+        if (notice.textContent === fallbackNotice) {
+          // keep "Switched to the CPU…" readable for a while after going live
+          const shown = fallbackNotice;
+          setTimeout(() => notice.textContent === shown && showNotice(''), 20000);
+        } else showNotice('');
       } else {
         setState('error', 'Something went wrong');
         showNotice(msg.message, true);
@@ -518,6 +533,18 @@ async function main() {
       if (!s || s.en !== null) return;
       s.en = msg.text;
       finishSeg(s, msg.ms);
+    } else if (msg.type === 'fallback') {
+      // The graphics card stalled or crashed: remember, so next time starts straight on the CPU.
+      settings.device = msg.device;
+      if (settings.quality === 'auto') settings.autoCap = msg.level;
+      else {
+        settings.quality = msg.level;
+        segCtl.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.q === msg.level));
+      }
+      speeds.length = 0;
+      save();
+      fallbackNotice = msg.message;
+      showNotice(msg.message);
     } else if (msg.type === 'busy') {
       if (msg.queued >= 3 && settings.quality !== 'auto') showNotice('Your computer is falling a little behind. Switch to Fast (or Auto) in settings if the lag keeps growing.');
     }
@@ -553,7 +580,14 @@ async function main() {
         showNotice('The translation engine stopped. Press Start to restart it.', true);
       }
     });
-    port.postMessage({ type: 'init', quality: settings.quality, cap: settings.quality === 'auto' ? settings.autoCap : undefined, needMt: !translator, betterMt: settings.betterTranslation });
+    port.postMessage({
+      type: 'init',
+      quality: settings.quality,
+      cap: settings.quality === 'auto' ? settings.autoCap : undefined,
+      needMt: !translator,
+      betterMt: settings.betterTranslation,
+      device: settings.device,
+    });
 
     let chunkId = 0;
     chunker = new VadChunker({ minSeconds: 2.5, maxSeconds: 7, pauseSeconds: 0.35, silenceRms: 0.012 }, (c) => {

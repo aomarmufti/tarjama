@@ -39,6 +39,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     );
     return true;
   }
+  if (msg?.type === 'stop-engine') {
+    // The speed test needs the graphics card to itself; a model still loading in the engine would skew it (or hang it).
+    chrome.offscreen.closeDocument().then(
+      () => sendResponse({ ok: true }),
+      () => sendResponse({ ok: true }), // there was none
+    );
+    return true;
+  }
   if (msg?.type === 'open-check') {
     chrome.runtime.openOptionsPage();
     return false;
