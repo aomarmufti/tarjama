@@ -25,6 +25,8 @@ export interface Settings {
   /** Subtitles on the video: size multiplier and which languages. */
   overlaySize: number;
   overlayShow: 'both' | 'en' | 'ar';
+  /** On the video (and in the transcript): each Arabic word's English directly under it. */
+  wordByWord: boolean;
   float?: { x: number; y: number; w: number; h: number; font: number; show: 'both' | 'en' | 'ar' };
   quality: Quality;
   dialect: Dialect;
@@ -47,6 +49,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showFloat: true,
   overlaySize: 1,
   overlayShow: 'both',
+  wordByWord: true,
   quality: 'auto',
   dialect: 'msa',
   showOverlay: true,

@@ -28,9 +28,9 @@ export interface SettleOptions {
 
 export const SETTLE_DEFAULTS: SettleOptions = { stableMs: 400, pauseMs: 600, minPhrase: 3, softPhrase: 4, hardPhrase: 8, maxPhraseMs: 2200 };
 
-/** For streaming English: words settle fast; a phrase is about one caption line, and its English appears word by
- * word while it's still being spoken. */
-export const STREAM_SETTLE: SettleOptions = { stableMs: 300, pauseMs: 550, minPhrase: 3, softPhrase: 5, hardPhrase: 10, maxPhraseMs: 3500, cutAtShown: true };
+/** For live caption cards: words settle fast (each shows with its English underneath straight away), and a phrase,
+ * one caption, is about a clause: 6-12 words, cut at a natural break where there is one, at most 4.5 s. */
+export const CAPTION_SETTLE: SettleOptions = { stableMs: 300, pauseMs: 550, minPhrase: 3, softPhrase: 6, hardPhrase: 12, maxPhraseMs: 4500, cutAtShown: true };
 
 const norm = (w: string) =>
   w
@@ -60,8 +60,9 @@ export class Settler {
   private lastChange = 0;
 
   constructor(
-    /** A finished phrase, to translate once and keep, with when its first and last words were first heard. */
-    private onPhrase: (text: string, heardFrom: number, heardTo: number) => void,
+    /** A finished phrase, to translate once and keep, with when its first and last words (and each word) were first
+     * heard. */
+    private onPhrase: (text: string, heardFrom: number, heardTo: number, heard: number[]) => void,
     private o: SettleOptions = SETTLE_DEFAULTS,
   ) {}
 
@@ -70,10 +71,9 @@ export class Settler {
     return this.words.slice(this.committed, Math.min(this.shownEnd, this.words.length)).join(' ');
   }
 
-  /** When the last shown word was first heard (performance.now), or undefined if nothing is shown. */
-  get shownHeardLast(): number | undefined {
-    const end = Math.min(this.shownEnd, this.words.length);
-    return end > this.committed ? this.heard[end - 1] : undefined;
+  /** When each shown word was first heard (performance.now). */
+  get shownHeard(): number[] {
+    return this.heard.slice(this.committed, Math.min(this.shownEnd, this.words.length));
   }
 
   /** Heard but not yet sent (shown or not): lets the caller note when a phrase started. */
@@ -98,7 +98,7 @@ export class Settler {
     const from = this.committed;
     const heard = w.map((_, i) => this.heard[i] ?? now);
     this.reset();
-    if (w.length > from) this.onPhrase(w.slice(from).join(' '), heard[from], heard[w.length - 1]);
+    if (w.length > from) this.onPhrase(w.slice(from).join(' '), heard[from], heard[w.length - 1], heard.slice(from));
   }
 
   /** Call regularly: words become stable with time, and silence means a pause. */
@@ -118,7 +118,7 @@ export class Settler {
     if (cut <= from) return;
     this.committed = cut;
     this.shownEnd = Math.max(this.shownEnd, cut);
-    this.onPhrase(this.words.slice(from, cut).join(' '), this.heard[from], this.heard[cut - 1]);
+    this.onPhrase(this.words.slice(from, cut).join(' '), this.heard[from], this.heard[cut - 1], this.heard.slice(from, cut));
   }
 
   /** Forget the sentence in progress (seek, or a new recognition session). */

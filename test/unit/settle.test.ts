@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Settler } from '../../src/shared/settle';
+import { CAPTION_SETTLE, Settler } from '../../src/shared/settle';
 
 // Fixed timings, so the tests check the behaviour rather than the current tuning of the defaults.
 const OPTS = { stableMs: 600, pauseMs: 900, minPhrase: 3, softPhrase: 6, hardPhrase: 11, maxPhraseMs: 60_000 };
@@ -91,4 +91,22 @@ test('a phrase is cut once its first word was heard maxPhraseMs ago, with when i
   assert.equal(got[0][1], 400); // first word first heard
   assert.ok(got[0][0].startsWith('بدأت البحث'), got[0][0]);
   assert.equal(got[0][2], 400 * got[0][0].split(' ').length); // last word first heard
+});
+
+test('caption phrases are cut at the end of the shown words, never splitting a blessing', () => {
+  const got: string[] = [];
+  const heards: number[][] = [];
+  const s = new Settler((p, _a, _b, heard) => (got.push(p), heards.push(heard)), CAPTION_SETTLE);
+  const words = 'قال رسول الله صلى الله عليه وسلم ثم قال'.split(' ');
+  let t = 0;
+  for (let i = 1; i <= words.length; i++) {
+    s.partial(words.slice(0, i).join(' '), t);
+    t += 300;
+    s.tick(t);
+  }
+  s.tick(t + 2000); // pause
+  assert.equal(got.join(' '), words.join(' '));
+  assert.ok(!got.some((p) => /^(الله|عليه|وسلم)/.test(p)), JSON.stringify(got));
+  assert.ok(got.some((p) => p.startsWith('ثم')), JSON.stringify(got)); // cut before the clause opener
+  assert.deepEqual(heards.flat(), words.map((_, i) => i * 300)); // when each word was heard
 });
