@@ -209,7 +209,7 @@ function recover(failed: EnginePlan, err: Error): Promise<void> {
 
 async function ensureMt() {
   if (mtReady) return mtReady;
-  const p = plan ?? (await planPromise!);
+  const p = plan ?? (await (planPromise ??= choosePlan(wanted.quality, wanted.cap, wanted.betterMt, wanted.device)));
   if (mtReady) return mtReady;
   broadcast({ type: 'status', stage: 'loading', message: 'Downloading translation model (first time only)…', progress: 0, plan: p });
   const { worker, ready } = startWorker('mt.worker.js', 'mt', p, (x) =>
@@ -317,6 +317,12 @@ chrome.runtime.onConnect.addListener((port) => {
   port.onMessage.addListener(async (msg: ToEngine) => {
     if (msg.type === 'init') {
       const w = { quality: msg.quality, cap: msg.cap, betterMt: msg.betterMt, device: msg.device };
+      if (msg.mtOnly) {
+        // Instant mode with no Chrome translator: only the bundled translator is needed, not Whisper.
+        if (!plan) wanted = w;
+        ensureMt().catch(() => {});
+        return;
+      }
       // Same request as what's loading (or loaded): tell this tab where things stand right away, instead of
       // leaving it on "Starting…" until the next progress update.
       if (lastStatus && planKey === keyOf(w) && (asrReady || recovering)) safePost(port, lastStatus);

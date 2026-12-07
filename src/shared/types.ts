@@ -18,6 +18,14 @@ export const DIALECTS: { id: Dialect; label: string; nllb: string }[] = [
 ];
 
 export interface Settings {
+  /** instant: Chrome's streaming speech recognition (online, near-zero delay). private: Whisper on this computer. */
+  engine: 'instant' | 'private';
+  /** Small draggable, resizable box with the live line. */
+  showFloat: boolean;
+  /** Subtitles on the video: size multiplier and which languages. */
+  overlaySize: number;
+  overlayShow: 'both' | 'en' | 'ar';
+  float?: { x: number; y: number; w: number; h: number; font: number; show: 'both' | 'en' | 'ar' };
   quality: Quality;
   dialect: Dialect;
   showOverlay: boolean;
@@ -35,6 +43,10 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  engine: 'instant',
+  showFloat: true,
+  overlaySize: 1,
+  overlayShow: 'both',
   quality: 'auto',
   dialect: 'msa',
   showOverlay: true,
@@ -57,7 +69,7 @@ export interface EnginePlan {
 
 // content -> offscreen
 export type ToEngine =
-  | { type: 'init'; quality: Quality; needMt: boolean; cap?: Exclude<Quality, 'auto'>; betterMt: boolean; device?: DevicePref }
+  | { type: 'init'; quality: Quality; needMt: boolean; cap?: Exclude<Quality, 'auto'>; betterMt: boolean; device?: DevicePref; mtOnly?: boolean }
   | { type: 'chunk'; id: number; pcm16: string; t0: number; t1: number; dialect: Dialect; needMt: boolean }
   | { type: 'translate'; id: number; text: string; dialect: Dialect };
 
