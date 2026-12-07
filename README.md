@@ -16,7 +16,7 @@ A Chrome extension that listens to the Arabic video you're watching and shows **
 
 ## Two modes
 
-- **Instant (default, online):** the video's sound goes to Chrome's built-in speech recognition (Google's speech service, the same kind Google Translate uses), and words appear *while they're spoken*. English comes from Chrome's on-device translator. Near-zero delay even on slow laptops. If it can't run (no internet, older Chrome), Tarjama switches to Private by itself.
+- **Instant (default, online):** the video's sound goes to Chrome's built-in speech recognition (Google's speech service, the same kind Google Translate uses), and words appear *while they're spoken*. English comes from Chrome's on-device translator. Near-zero delay even on slow laptops. If it can't run (no internet, older Chrome), Tarjama switches to Private by itself. Google keeps revising its guess as it hears more, so Tarjama only shows a word once it has stopped changing (about half a second) and translates each short phrase once: text on screen is added to, never rewritten, and the subtitle box on the video stays the same size.
 - **Private (on this computer):** Whisper runs locally and nothing is uploaded, but subtitles arrive a few seconds after the speech, more on slow computers.
 
 Choose in the panel's settings (⚙). A **floating box** (toggle under the Start button) shows the live line; drag its top bar to move it, drag its corner to resize, and use A−/A+ and ع/En to change the text.

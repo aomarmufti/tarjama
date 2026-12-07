@@ -64,9 +64,20 @@ if (process.argv.includes('--fake-speech')) {
     for (let k = 0; k < 6; k++) {
       const words = [];
       for (let i = 0; i < 50; i++) {
-        words.push(base[(i + k) % base.length]);
-        script.push({ at: t, text: words.join(' '), final: false });
-        t += 0.5;
+        const w = base[(i + k) % base.length];
+        // Like Google: a half-heard guess at the newest word first, corrected a moment later.
+        if (i % 3 === 1) {
+          script.push({ at: t, text: [...words, w.slice(0, 2) + 'ق'].join(' '), final: false });
+          t += 0.25;
+          words.push(w);
+          script.push({ at: t, text: words.join(' '), final: false });
+          t += 0.25;
+        } else {
+          words.push(w);
+          script.push({ at: t, text: words.join(' '), final: false });
+          t += 0.5;
+        }
+        if (i % 9 === 8) t += 1.1; // the speaker pauses
       }
       script.push({ at: t, text: words.join(' '), final: true });
       t += 0.8;
@@ -112,6 +123,7 @@ if (state.state === 'error') { console.log(log.join('\n')); await ctx.close(); s
 // Play from the start and sample the UI every 250 ms.
 await page.evaluate(() => { const v = document.querySelector('video'); v.currentTime = 0; return v.play(); });
 const seen = new Map();
+const calm = { last: {}, rewrites: [], sizes: new Set() };
 let lastAsrMs = '';
 const shots = new Set([25, 55, 90]);
 const start = Date.now();
@@ -122,13 +134,21 @@ while ((Date.now() - start) / 1000 < seconds) {
     return {
       t: document.querySelector('video').currentTime,
       segs: [...s.querySelectorAll('.seg')].map((c) => ({ id: c.dataset.id, time: c.querySelector('.time')?.textContent, ar: c.querySelector('.ar')?.textContent, en: c.querySelector('.en')?.textContent, meta: c.querySelector('.meta')?.textContent })),
-      overlay: ov ? { ar: ov.querySelector('.ar')?.textContent, en: ov.querySelector('.en')?.textContent } : null,
+      overlay: ov ? { ar: ov.querySelector('.ar')?.textContent, en: ov.querySelector('.en')?.textContent, box: (() => { const r = ov.querySelector('.box').getBoundingClientRect(); return `${Math.round(r.width)}x${Math.round(r.height)}`; })() } : null,
+      floatNow: document.querySelector('tarjama-float')?.shadowRoot.querySelector('.now .ar')?.textContent ?? '',
       lag: s.querySelector('.lag').textContent,
       asrMs: s.querySelector('.root').dataset.asrMs,
       notice: s.querySelector('.notice').textContent,
     };
   });
   if (snap.asrMs) lastAsrMs = snap.asrMs;
+  // Calm-display checks: shown words are never rewritten (only added to, or cleared), and the box keeps its size.
+  for (const [key, val] of [['ovAr', snap.overlay?.ar ?? ''], ['ovEn', snap.overlay?.en ?? ''], ['floatNow', snap.floatNow]]) {
+    const prev = calm.last[key] ?? '';
+    if (prev && val && !val.startsWith(prev) && !prev.startsWith(val) && val.startsWith(prev.slice(0, 8)) && val.length > prev.length * 0.6) calm.rewrites.push(`${key}: "${prev}" → "${val}"`);
+    calm.last[key] = val;
+  }
+  if (snap.overlay?.ar || snap.overlay?.en) calm.sizes.add(snap.overlay.box);
   for (const sg of snap.segs) {
     const prev = seen.get(sg.id);
     if (!prev) seen.set(sg.id, { ...sg, arAt: snap.t, enAt: sg.en ? snap.t : null });
@@ -144,6 +164,8 @@ const final = await page.evaluate(() => document.querySelector('tarjama-panel').
 const rows = [...seen.values()];
 console.log(`\n${rows.length} subtitle lines. Final status: ${final}. Avg speech-model time per chunk: ${lastAsrMs} ms`);
 for (const r of rows) console.log(`\n[${r.time}] ${r.meta?.trim()}\n  AR: ${r.ar}\n  EN: ${r.en}`);
+console.log(`\nCalm display: ${calm.rewrites.length} rewrites of shown text, on-video box sizes seen: ${[...calm.sizes].join(', ')}`);
+for (const r of calm.rewrites.slice(0, 10)) console.log('  rewrite: ' + r);
 fs.writeFileSync(`${outDir}/result-${quality}${webgpu ? '-webgpu' : ''}.json`, JSON.stringify({ quality, webgpu, loadSecs, state, final, rows, log }, null, 1));
 // Rewatch: reload, don't press Start, play again: saved subtitles should appear on time with zero lag.
 if (process.argv.includes('--replay')) {

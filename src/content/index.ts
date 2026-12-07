@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS, DIALECTS, type EnginePlan, type FromEngine, type Qual
 import { VideoAudioCapture } from './capture';
 import { DEFAULT_FLOAT, FloatBox } from './float';
 import { InstantRecognizer, instantSupported } from './instant';
+import { Settler } from '../shared/settle';
 import { SubtitleOverlay } from './overlay';
 import { PANEL_CSS } from './styles';
 
@@ -487,7 +488,7 @@ async function main() {
     const t = v.currentTime;
     let cur = segments.find((s) => t >= s.t0 - 0.15 && t <= s.t1 + 0.6);
     if (!cur && running && performance.now() - lastLiveAt < 7000) cur = segments.find((s) => s.id === lastLiveId);
-    if (instant && liveAr && performance.now() - liveChangedAt > PAUSE_MS) commitLive(v); // the speaker paused
+    if (instant) settler.tick(performance.now()); // words settle with time; silence = the speaker paused
     if (!renderInstantOverlay()) {
       if (cur) overlay.show(tail(cur.ar, 160), tail(cur.en ?? '', 220));
       else overlay.clear();
@@ -510,29 +511,42 @@ async function main() {
   let translator: any = null;
   let plan: EnginePlan | null = null;
   let instant: InstantRecognizer | null = null;
-  // Instant mode: the sentence being spoken right now, and when (media time) it started.
-  let liveAr = '';
-  let liveEn = '';
-  let liveT0: number | null = null;
+  // Instant mode. Google's guesses keep changing, so the Settler only lets through words that have stopped changing,
+  // and groups them into short phrases that are each translated once: what's on screen only ever grows.
+  let liveT0: number | null = null; // media time the phrase in progress started
   let instantId = 0;
-  // Google keeps one ever-growing "sentence" for continuous speech, so cut it into short lines ourselves: at about
-  // LINE_WORDS words (keeping the newest few, which may still change), or when the speaker pauses.
-  const LINE_WORDS = 10;
-  const KEEP_WORDS = 3;
-  const PAUSE_MS = 1300;
-  let committedWords = 0; // words of Google's current sentence already turned into lines
-  let liveChangedAt = 0;
+  const settler = new Settler((text) => {
+    const v = findVideo();
+    if (v) addInstantLine(v, text);
+    liveT0 = null;
+    showLiveWords();
+  });
+  /** Show the settled words of the phrase in progress (floating box + video). */
+  function showLiveWords() {
+    const v = findVideo();
+    if (settler.pending && liveT0 === null && v) liveT0 = Math.max(0, v.currentTime - 1); // first words were spoken a moment ago
+    floatBox.setNow(settler.shown, '');
+    renderInstantOverlay();
+  }
+  // On the video, like TV captions in a fixed box: phrases are added to the current "page" and, when the next one
+  // doesn't fit, the page is turned (cleared) instead of the text sliding or the box growing.
+  let pageAr: string[] = [];
+  let pageEn: string[] = [];
+  let pageAt = 0;
+  const PAGE_IDLE_MS = 7000;
+  function pageAdd(page: string[], kind: 'ar' | 'en', text: string): string[] {
+    pageAt = performance.now();
+    const next = [...page, text];
+    return page.length && !overlay.fits(kind, next.join(' ')) ? [text] : next;
+  }
 
-  /** Instant mode on the video: like live TV captions, the last line plus the words being spoken now. */
   function renderInstantOverlay(): boolean {
     if (!instant || !running) return false;
-    const recent = performance.now() - lastLiveAt < 6000 ? segments.find((s) => s.id === lastLiveId) : undefined;
-    const nowWords = liveAr ? liveAr.split(/\s+/).length : 0;
-    const prev = recent && nowWords < 6 ? recent : undefined;
-    const ar = [prev?.ar, liveAr].filter(Boolean).join(' ');
-    const en = [prev ? prev.en ?? '' : '', liveEn].filter(Boolean).join(' ');
-    if (ar) overlay.show(tail(ar, 100), tail(en, 140));
-    else overlay.clear();
+    const live = settler.shown;
+    if (live && pageAr.length && !overlay.fits('ar', [...pageAr, live].join(' '))) pageAr = [];
+    if (!live && performance.now() - pageAt > PAGE_IDLE_MS) pageAr = pageEn = [];
+    const ar = [...pageAr, live].filter(Boolean).join(' ');
+    overlay.show(ar, pageEn.join(' '));
     return true;
   }
   const pending = new Map<number, Segment>();
@@ -627,6 +641,10 @@ async function main() {
     }
     renderSeg(s);
     if (s.en !== null) floatBox.setLineEn(s.id, s.en);
+    if (instant && s.en && running) {
+      pageEn = pageAdd(pageEn, 'en', s.en);
+      renderInstantOverlay();
+    }
     saveCache();
   }
 
@@ -730,40 +748,22 @@ async function main() {
     const rec = new InstantRecognizer(v, settings.dialect, {
       onPartial: (text) => {
         if (!text) {
-          if (liveAr) commitLive(v); // session ended mid-sentence: keep what we heard
-          committedWords = 0;
-          return;
+          settler.flush(); // the session ended mid-sentence: keep what we heard
+          settler.reset();
+        } else {
+          settler.partial(text, performance.now());
+          if (root.dataset.state !== 'live') setState('live', 'Listening · instant');
         }
-        liveChangedAt = performance.now();
-        const words = text.split(/\s+/).filter(Boolean);
-        if (words.length < committedWords) committedWords = words.length; // Google revised earlier words
-        let rest = words.slice(committedWords);
-        if (rest.length >= LINE_WORDS + KEEP_WORDS) {
-          const n = rest.length - KEEP_WORDS;
-          addInstantLine(v, rest.slice(0, n).join(' '), null);
-          committedWords += n;
-          rest = rest.slice(n);
-          liveEn = '';
-          liveT0 = Math.max(0, v.currentTime - 1);
-        }
-        if (!rest.length) return;
-        if (!liveAr) liveT0 = Math.max(0, v.currentTime - 1); // the first words were spoken a moment ago
-        const now = rest.join(' ');
-        setLive(now, liveEn);
-        translateLive(now);
-        if (root.dataset.state !== 'live') setState('live', 'Listening · instant');
+        showLiveWords();
       },
       onFinal: (text) => {
-        const rest = text.split(/\s+/).filter(Boolean).slice(committedWords).join(' ');
-        const en = liveAr && rest === liveAr ? liveEn : null;
-        committedWords = 0;
-        setLive('', '');
-        if (rest) addInstantLine(v, rest, en);
+        settler.final(text);
+        showLiveWords();
       },
       onFatal: (message) => {
         if (!running || instant !== rec) return;
         instant = null;
-        setLive('', '');
+        resetLive();
         try {
           port?.disconnect();
         } catch {
@@ -784,48 +784,17 @@ async function main() {
     v.addEventListener('seeking', onSeek);
   }
 
-  function setLive(ar: string, en: string) {
-    liveAr = ar;
-    liveEn = en;
-    if (!ar) liveT0 = null;
-    floatBox.setNow(ar, en);
+  function resetLive() {
+    settler.reset();
+    liveT0 = null;
+    pageAr = pageEn = [];
+    floatBox.setNow('', '');
     renderInstantOverlay();
   }
 
-  /** Turn the words being spoken into a finished line (speaker paused, or the session ended). */
-  function commitLive(v: HTMLVideoElement) {
-    const text = liveAr;
-    const en = liveEn;
-    committedWords += text.split(/\s+/).filter(Boolean).length;
-    setLive('', '');
-    if (text) addInstantLine(v, text, en || null);
-  }
-
-  // Translate the sentence in progress as it grows: always the newest words, one request at a time.
-  let liveWant = '';
-  let liveBusy = false;
-  async function translateLive(text: string) {
-    liveWant = text;
-    if (liveBusy || !translator) return;
-    liveBusy = true;
-    try {
-      let done = '';
-      while (liveWant && liveWant !== done) {
-        const t = liveWant;
-        try {
-          const en = await translator.translate(t);
-          if (liveAr === t || (liveAr && liveAr.startsWith(t))) setLive(liveAr, en);
-        } catch {
-          /* the final sentence gets translated anyway */
-        }
-        done = t;
-      }
-    } finally {
-      liveBusy = false;
-    }
-  }
-
-  function addInstantLine(v: HTMLVideoElement, text: string, enSoFar: string | null) {
+  // Phrases are translated one at a time, in order, so the English is appended in the order it was spoken.
+  let trChain: Promise<unknown> = Promise.resolve();
+  function addInstantLine(v: HTMLVideoElement, text: string) {
     const t1 = v.currentTime;
     const t0 = Math.min(liveT0 ?? Math.max(0, t1 - Math.min(8, 0.35 * text.split(/\s+/).length + 0.5)), t1 - 0.2);
     if (covered(t0, t1)) return; // already in the saved transcript
@@ -834,16 +803,19 @@ async function main() {
     lastLiveId = s.id;
     lastLiveAt = performance.now();
     insertSeg(s);
-    floatBox.addLine(s.id, s.ar, enSoFar || null);
+    floatBox.addLine(s.id, s.ar, null);
+    pageAr = pageAdd(pageAr, 'ar', text);
     const id = ++instantId;
     if (translator) {
-      void translator.translate(text).then(
-        (en: string) => {
-          s.en = en;
-          finishSeg(s, 0);
-          renderInstantOverlay();
-        },
-        () => {},
+      const tr = translator;
+      trChain = trChain.then(() =>
+        tr.translate(text).then(
+          (en: string) => {
+            s.en = en;
+            finishSeg(s, 0);
+          },
+          () => {},
+        ),
       );
     } else if (port) {
       pending.set(-id, s);
@@ -911,7 +883,7 @@ async function main() {
 
   const onSeek = () => {
     chunker?.reset();
-    if (instant) setLive('', '');
+    if (instant) resetLive();
   };
   const onPause = () => chunker?.flush();
 
@@ -919,7 +891,7 @@ async function main() {
     running = false;
     instant?.stop();
     instant = null;
-    setLive('', '');
+    resetLive();
     floatBox.setLive(false);
     const v = findVideo();
     v?.removeEventListener('seeking', onSeek);
