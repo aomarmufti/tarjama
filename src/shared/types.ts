@@ -1,0 +1,64 @@
+// Messages and settings shared by the content script, offscreen document and workers.
+
+export type Quality = 'auto' | 'fast' | 'balanced' | 'best';
+
+/** Dialect choice; maps to NLLB source-language codes for translation. */
+export type Dialect = 'msa' | 'egyptian' | 'levantine' | 'gulf' | 'iraqi' | 'maghrebi';
+
+export const DIALECTS: { id: Dialect; label: string; nllb: string }[] = [
+  { id: 'msa', label: 'MSA (فصحى)', nllb: 'arb_Arab' },
+  { id: 'egyptian', label: 'Egyptian (مصري)', nllb: 'arz_Arab' },
+  { id: 'levantine', label: 'Levantine (شامي)', nllb: 'apc_Arab' },
+  { id: 'gulf', label: 'Gulf (خليجي)', nllb: 'ars_Arab' },
+  { id: 'iraqi', label: 'Iraqi (عراقي)', nllb: 'acm_Arab' },
+  { id: 'maghrebi', label: 'Maghrebi (مغربي)', nllb: 'ary_Arab' },
+];
+
+export interface Settings {
+  quality: Quality;
+  dialect: Dialect;
+  showOverlay: boolean;
+  /** Prefer Chrome's built-in on-device translator when available. */
+  useChromeTranslator: boolean;
+  /** Bundled translator: quick (opus-mt, ~0.5 s) or dialect-aware (NLLB, better but ~2-4 s on CPU). */
+  betterTranslation: boolean;
+  panelOpen: boolean;
+  /** Vertical position of the edge tab, 0..1 of viewport height. */
+  tabY: number;
+  /** In Auto mode: highest level this computer kept up with last time (learned automatically). */
+  autoCap?: Exclude<Quality, 'auto'>;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  quality: 'auto',
+  dialect: 'msa',
+  showOverlay: true,
+  useChromeTranslator: true,
+  betterTranslation: false,
+  panelOpen: false,
+  tabY: 0.42,
+};
+
+/** Engine plan chosen by the offscreen document based on hardware + quality setting. */
+export interface EnginePlan {
+  level: Exclude<Quality, 'auto'>;
+  device: 'webgpu' | 'wasm';
+  asrModel: string;
+  asrDtype: Record<string, string> | string;
+  mtModel: string;
+  mtDevice: 'webgpu' | 'wasm';
+  label: string;
+}
+
+// content -> offscreen
+export type ToEngine =
+  | { type: 'init'; quality: Quality; needMt: boolean; cap?: Exclude<Quality, 'auto'>; betterMt: boolean }
+  | { type: 'chunk'; id: number; pcm16: string; t0: number; t1: number; dialect: Dialect; needMt: boolean }
+  | { type: 'translate'; id: number; text: string; dialect: Dialect };
+
+// offscreen -> content
+export type FromEngine =
+  | { type: 'status'; stage: 'loading' | 'ready' | 'error'; message: string; progress?: number; plan?: EnginePlan }
+  | { type: 'asr'; id: number; text: string; ms: number }
+  | { type: 'mt'; id: number; text: string; ms: number }
+  | { type: 'busy'; queued: number };

@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.test-build/
+*.zip
+test/e2e/out/

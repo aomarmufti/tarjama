@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tarjama · Check my computer</title>
+<style>
+  :root { --bg: #0b1110; --card: rgba(255,255,255,0.04); --line: rgba(255,255,255,0.09); --text: #eef6f3; --muted: #93a8a1; --accent: #10b981; --gold: #f4c76a; --bad: #f87171; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: radial-gradient(1200px 600px at 85% -10%, rgba(16,185,129,0.18), transparent 60%), var(--bg); color: var(--text); font: 15px/1.5 Inter, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { max-width: 880px; margin: 0 auto; padding: 48px 24px 80px; }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .logo { width: 48px; height: 48px; border-radius: 15px; display: grid; place-items: center; font: 28px "Noto Naskh Arabic", "Geeza Pro", serif; color: #fff; padding-bottom: 5px; background: linear-gradient(150deg, #34d399, #10b981 45%, #0f5e59); box-shadow: 0 10px 28px rgba(16,185,129,0.35); }
+  h1 { margin: 0; font-size: 26px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 2px 0 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 28px 0; }
+  .fact { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; }
+  .fact b { display: block; font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
+  .ok { color: var(--accent); } .warn { color: var(--gold); } .no { color: var(--bad); }
+  .tests { display: grid; gap: 12px; }
+  .test { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; display: grid; grid-template-columns: auto 1fr auto; gap: 6px 14px; align-items: center; }
+  .test input { width: 18px; height: 18px; accent-color: var(--accent); }
+  .test .name { font-weight: 700; }
+  .test .desc { color: var(--muted); font-size: 13px; grid-column: 2; }
+  .test .res { grid-column: 3; grid-row: 1 / span 2; text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+  .test .out { grid-column: 2 / span 2; font: 18px/1.7 "Noto Naskh Arabic", "Geeza Pro", "Segoe UI", serif; direction: rtl; text-align: right; color: #fff; }
+  .bar { grid-column: 2 / span 2; height: 4px; border-radius: 4px; background: rgba(255,255,255,0.06); overflow: hidden; display: none; }
+  .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--gold)); transition: width .3s; }
+  .actions { display: flex; gap: 12px; margin-top: 20px; flex-wrap: wrap; }
+  button { height: 48px; padding: 0 22px; border-radius: 15px; border: 0; cursor: pointer; font: 700 15px Inter, -apple-system, "Segoe UI", sans-serif; }
+  .primary { color: #04211b; background: linear-gradient(135deg, #34d399, #10b981 45%, #14b8a6); box-shadow: 0 10px 24px rgba(16,185,129,0.35); }
+  .primary:disabled { filter: grayscale(.6) brightness(.8); cursor: progress; }
+  .ghost { background: var(--card); color: var(--text); border: 1px solid var(--line); }
+  .verdict { margin-top: 24px; padding: 18px 20px; border-radius: 18px; border: 1px solid rgba(16,185,129,0.35); background: rgba(16,185,129,0.08); display: none; }
+  .verdict.show { display: block; }
+  .note { color: var(--muted); font-size: 13px; margin-top: 28px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand"><div class="logo">ت</div><div><h1>Check my computer</h1><p class="sub">Find out which speech model runs in real time on this machine. Everything runs locally and costs nothing.</p></div></div>
+  <div class="grid" id="facts"></div>
+  <div class="tests" id="tests"></div>
+  <div class="actions">
+    <button class="primary" id="run">Run speed test</button>
+    <button class="ghost" id="apply" style="display:none">Use the recommended setting</button>
+  </div>
+  <div class="verdict" id="verdict"></div>
+  <p class="note">The test transcribes a 6.6-second Arabic sample (classical Arabic, from the ClArTTS corpus). The first run of each model downloads it once (Fast ≈ 80 MB, Balanced ≈ 250 MB, Best ≈ 800 MB); after that it loads from the browser's cache. "Speed" is how much faster than real time the model is: above about 1.5× it keeps up with live speech comfortably.</p>
+</main>
+<script type="module" src="check.js"></script>
+</body>
+</html>
