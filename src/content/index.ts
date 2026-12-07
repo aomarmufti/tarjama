@@ -214,6 +214,33 @@ async function main() {
       void start();
     }
   };
+  // Subtitles on the video: size and languages.
+  const ovField = el('div', 'field');
+  const ovCtl = el('div', 'mini-row');
+  const ovSmaller = el('button', 'mini', 'A−');
+  const ovSize = el('span', 'mini-val');
+  const ovBigger = el('button', 'mini', 'A+');
+  const ovShowBtn = el('button', 'mini');
+  ovCtl.append(ovSmaller, ovSize, ovBigger, ovShowBtn);
+  ovField.append(el('span', '', 'Subtitles on video'), ovCtl);
+  const renderOv = () => {
+    ovSize.textContent = `${Math.round(settings.overlaySize * 100)}%`;
+    ovShowBtn.textContent = settings.overlayShow === 'both' ? 'ع + En' : settings.overlayShow === 'en' ? 'En' : 'ع';
+    ovShowBtn.title = 'Show Arabic, English or both on the video';
+    overlay.setStyle(settings.overlaySize, settings.overlayShow);
+  };
+  const resizeOv = (d: number) => {
+    settings.overlaySize = Math.round(Math.max(0.5, Math.min(1.8, settings.overlaySize + d)) * 10) / 10;
+    renderOv();
+    save();
+  };
+  ovSmaller.onclick = () => resizeOv(-0.1);
+  ovBigger.onclick = () => resizeOv(0.1);
+  ovShowBtn.onclick = () => {
+    settings.overlayShow = settings.overlayShow === 'both' ? 'en' : settings.overlayShow === 'en' ? 'ar' : 'both';
+    renderOv();
+    save();
+  };
   const clearBtn = el('button', 'ghost', 'Clear saved transcript for this video');
   const checkBtn = el('button', 'ghost', 'Check my computer: which setting runs live?');
   checkBtn.onclick = () => chrome.runtime.sendMessage({ type: 'open-check' });
@@ -231,6 +258,7 @@ async function main() {
     sheetHead,
     engineCtl,
     engineHint,
+    ovField,
     privateOnly,
     chromeField,
     el('p', 'hint', 'Chrome\'s translator runs on your computer and is very fast. When it isn\'t ready, Tarjama uses its own quick translator, or a slower dialect-aware one (NLLB) if you turn that on.'),
@@ -246,6 +274,7 @@ async function main() {
 
   const overlay = new SubtitleOverlay(findVideo);
   overlay.setEnabled(settings.showOverlay);
+  renderOv();
   const floatBox = new FloatBox(
     { ...DEFAULT_FLOAT, ...(settings.float || {}) },
     (p) => {
@@ -457,10 +486,12 @@ async function main() {
     if (!v) return;
     const t = v.currentTime;
     let cur = segments.find((s) => t >= s.t0 - 0.15 && t <= s.t1 + 0.6);
-    if (!cur && running && performance.now() - lastLiveAt < (instant ? 4000 : 7000)) cur = segments.find((s) => s.id === lastLiveId);
-    if (instant && liveAr) overlay.show(tail(liveAr, 110), tail(liveEn, 150)); // words as they're spoken
-    else if (cur) overlay.show(tail(cur.ar, 160), tail(cur.en ?? '', 220));
-    else overlay.clear();
+    if (!cur && running && performance.now() - lastLiveAt < 7000) cur = segments.find((s) => s.id === lastLiveId);
+    if (instant && liveAr && performance.now() - liveChangedAt > PAUSE_MS) commitLive(v); // the speaker paused
+    if (!renderInstantOverlay()) {
+      if (cur) overlay.show(tail(cur.ar, 160), tail(cur.en ?? '', 220));
+      else overlay.clear();
+    }
     if (!running) floatBox.setNow(cur?.ar ?? '', cur?.en ?? '');
     const id = cur?.id ?? -1;
     if (id !== currentId) {
@@ -484,6 +515,26 @@ async function main() {
   let liveEn = '';
   let liveT0: number | null = null;
   let instantId = 0;
+  // Google keeps one ever-growing "sentence" for continuous speech, so cut it into short lines ourselves: at about
+  // LINE_WORDS words (keeping the newest few, which may still change), or when the speaker pauses.
+  const LINE_WORDS = 10;
+  const KEEP_WORDS = 3;
+  const PAUSE_MS = 1300;
+  let committedWords = 0; // words of Google's current sentence already turned into lines
+  let liveChangedAt = 0;
+
+  /** Instant mode on the video: like live TV captions, the last line plus the words being spoken now. */
+  function renderInstantOverlay(): boolean {
+    if (!instant || !running) return false;
+    const recent = performance.now() - lastLiveAt < 6000 ? segments.find((s) => s.id === lastLiveId) : undefined;
+    const nowWords = liveAr ? liveAr.split(/\s+/).length : 0;
+    const prev = recent && nowWords < 6 ? recent : undefined;
+    const ar = [prev?.ar, liveAr].filter(Boolean).join(' ');
+    const en = [prev ? prev.en ?? '' : '', liveEn].filter(Boolean).join(' ');
+    if (ar) overlay.show(tail(ar, 100), tail(en, 140));
+    else overlay.clear();
+    return true;
+  }
   const pending = new Map<number, Segment>();
   const lags: number[] = [];
   const asrMs: number[] = [];
@@ -679,15 +730,36 @@ async function main() {
     const rec = new InstantRecognizer(v, settings.dialect, {
       onPartial: (text) => {
         if (!text) {
-          setLive('', '');
+          if (liveAr) commitLive(v); // session ended mid-sentence: keep what we heard
+          committedWords = 0;
           return;
         }
+        liveChangedAt = performance.now();
+        const words = text.split(/\s+/).filter(Boolean);
+        if (words.length < committedWords) committedWords = words.length; // Google revised earlier words
+        let rest = words.slice(committedWords);
+        if (rest.length >= LINE_WORDS + KEEP_WORDS) {
+          const n = rest.length - KEEP_WORDS;
+          addInstantLine(v, rest.slice(0, n).join(' '), null);
+          committedWords += n;
+          rest = rest.slice(n);
+          liveEn = '';
+          liveT0 = Math.max(0, v.currentTime - 1);
+        }
+        if (!rest.length) return;
         if (!liveAr) liveT0 = Math.max(0, v.currentTime - 1); // the first words were spoken a moment ago
-        setLive(text, text === liveAr ? liveEn : liveEn);
-        translateLive(text);
+        const now = rest.join(' ');
+        setLive(now, liveEn);
+        translateLive(now);
         if (root.dataset.state !== 'live') setState('live', 'Listening · instant');
       },
-      onFinal: (text) => finalLine(v, text),
+      onFinal: (text) => {
+        const rest = text.split(/\s+/).filter(Boolean).slice(committedWords).join(' ');
+        const en = liveAr && rest === liveAr ? liveEn : null;
+        committedWords = 0;
+        setLive('', '');
+        if (rest) addInstantLine(v, rest, en);
+      },
       onFatal: (message) => {
         if (!running || instant !== rec) return;
         instant = null;
@@ -717,6 +789,16 @@ async function main() {
     liveEn = en;
     if (!ar) liveT0 = null;
     floatBox.setNow(ar, en);
+    renderInstantOverlay();
+  }
+
+  /** Turn the words being spoken into a finished line (speaker paused, or the session ended). */
+  function commitLive(v: HTMLVideoElement) {
+    const text = liveAr;
+    const en = liveEn;
+    committedWords += text.split(/\s+/).filter(Boolean).length;
+    setLive('', '');
+    if (text) addInstantLine(v, text, en || null);
   }
 
   // Translate the sentence in progress as it grows: always the newest words, one request at a time.
@@ -743,11 +825,9 @@ async function main() {
     }
   }
 
-  function finalLine(v: HTMLVideoElement, text: string) {
+  function addInstantLine(v: HTMLVideoElement, text: string, enSoFar: string | null) {
     const t1 = v.currentTime;
     const t0 = Math.min(liveT0 ?? Math.max(0, t1 - Math.min(8, 0.35 * text.split(/\s+/).length + 0.5)), t1 - 0.2);
-    const enSoFar = liveEn;
-    setLive('', '');
     if (covered(t0, t1)) return; // already in the saved transcript
     const s: Segment = { id: ++segId, t0: Math.max(0, t0), t1, ar: text, en: null };
     segments.push(s);
@@ -761,6 +841,7 @@ async function main() {
         (en: string) => {
           s.en = en;
           finishSeg(s, 0);
+          renderInstantOverlay();
         },
         () => {},
       );

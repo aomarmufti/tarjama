@@ -10,6 +10,7 @@ export class SubtitleOverlay {
   private raf = 0;
   private visible = false;
   private enabled = true;
+  private scale = 1;
 
   constructor(private getVideo: () => HTMLVideoElement | null) {
     this.root = this.host.attachShadow({ mode: 'open' });
@@ -40,6 +41,13 @@ export class SubtitleOverlay {
     this.ov.classList.toggle('hide', !(on && this.visible));
   }
 
+  /** Text size (1 = automatic size for the player) and which languages to show. */
+  setStyle(scale: number, show: 'both' | 'en' | 'ar') {
+    this.scale = scale;
+    this.arEl.style.display = show === 'en' ? 'none' : '';
+    this.enEl.style.display = show === 'ar' ? 'none' : '';
+  }
+
   show(ar: string, en: string) {
     if (this.arEl.textContent !== ar) this.arEl.textContent = ar;
     if (this.enEl.textContent !== en) this.enEl.textContent = en;
@@ -62,8 +70,8 @@ export class SubtitleOverlay {
     const r = v.getBoundingClientRect();
     if (r.width < 50) return;
     const w = Math.min(r.width * 0.86, 1100);
-    const arSize = Math.round(Math.max(17, Math.min(34, r.width / 30)));
-    const enSize = Math.round(arSize * 0.68);
+    const arSize = Math.round(Math.max(17, Math.min(34, r.width / 30)) * this.scale);
+    const enSize = Math.round(arSize * (this.arEl.style.display === 'none' ? 0.85 : 0.68));
     const s = this.ov.style;
     s.left = `${r.left + (r.width - w) / 2}px`;
     s.width = `${w}px`;

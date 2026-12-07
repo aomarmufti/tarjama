@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Tarjama: live Arabic → English",
   "short_name": "Tarjama",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Live English translation of Arabic YouTube videos. Runs Whisper on your own computer: free and private.",
   "icons": {
     "16": "icons/16.png",

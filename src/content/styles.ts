@@ -167,6 +167,10 @@ select option { background: #0f1716; color: var(--text); }
 .field { margin: 14px 0 0; display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
 .ghost { margin-top: 14px; height: 38px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255,255,255,0.04); color: var(--text); font: 600 12.5px ${UI_FONT}; cursor: pointer; }
 .ghost:hover { background: rgba(255,255,255,0.09); }
+.mini-row { display: flex; align-items: center; gap: 6px; }
+.mini { height: 30px; min-width: 34px; padding: 0 9px; border-radius: 9px; border: 1px solid var(--line); background: rgba(255,255,255,0.05); color: var(--text); font: 700 12px ${UI_FONT}; cursor: pointer; }
+.mini:hover { background: rgba(255,255,255,0.12); }
+.mini-val { min-width: 38px; text-align: center; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
 .privacy { margin-top: auto; font-size: 11.5px; color: var(--muted); line-height: 1.5; display: flex; gap: 8px; }
 `;
 

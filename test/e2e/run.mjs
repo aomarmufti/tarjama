@@ -57,12 +57,19 @@ await page.goto('http://localhost:8765/watch.html');
 // --fake-speech: script Chrome's speech recognition (this Chromium has no Google speech keys) to test instant mode.
 if (process.argv.includes('--fake-speech')) {
   await page.evaluate(() => {
-    const words = 'وهذا أمر ينبغي للعاقل أن يضبط نفسه بالمحصول من الكلام'.split(' ');
+    // Like Google on a continuous lecture: one "sentence" keeps growing for ~25 s before it is finalised.
+    const base = 'وهذا أمر ينبغي للعاقل أن يضبط نفسه بالمحصول من الكلام'.split(' ');
     const script = [];
-    for (let k = 0; k < 20; k++) {
-      const t = k * 6.6;
-      words.forEach((_, i) => script.push({ at: t + 0.5 + i * 0.5, text: words.slice(0, i + 1).join(' '), final: false }));
-      script.push({ at: t + 0.6 + words.length * 0.5, text: words.join(' '), final: true });
+    let t = 0.5;
+    for (let k = 0; k < 6; k++) {
+      const words = [];
+      for (let i = 0; i < 50; i++) {
+        words.push(base[(i + k) % base.length]);
+        script.push({ at: t, text: words.join(' '), final: false });
+        t += 0.5;
+      }
+      script.push({ at: t, text: words.join(' '), final: true });
+      t += 0.8;
     }
     const el = document.createElement('script');
     el.type = 'application/json';
