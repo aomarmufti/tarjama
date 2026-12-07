@@ -87,6 +87,12 @@ if (process.argv.includes('--fake-speech')) {
     el.id = 'tarjama-test-speech';
     el.textContent = JSON.stringify(script);
     document.body.append(el);
+    // And a stand-in for Chrome's translator (word by word from this list).
+    const tr = document.createElement('script');
+    tr.type = 'application/json';
+    tr.id = 'tarjama-test-translator';
+    tr.textContent = JSON.stringify({ وهذا: 'and this', أمر: 'matter', ينبغي: 'should', للعاقل: 'for the wise', أن: 'that', يضبط: 'control', نفسه: 'himself', بالمحصول: 'with the yield', من: 'of', الكلام: 'speech' });
+    document.body.append(tr);
   });
 }
 const tab = page.locator('tarjama-panel .tab');
@@ -123,7 +129,7 @@ if (state.state === 'error') { console.log(log.join('\n')); await ctx.close(); s
 // Play from the start and sample the UI every 250 ms.
 await page.evaluate(() => { const v = document.querySelector('video'); v.currentTime = 0; return v.play(); });
 const seen = new Map();
-const calm = { last: {}, rewrites: [], cap: '', capAt: 0, held: [], maxLines: 0 };
+const calm = { last: {}, rewrites: [], heights: new Set(), lags: [], mismatches: [], enShown: new Map(), enUp: null };
 let lastAsrMs = '';
 const shots = new Set([25, 55, 90]);
 const start = Date.now();
@@ -133,8 +139,8 @@ while ((Date.now() - start) / 1000 < seconds) {
     const ov = document.querySelector('tarjama-subtitles')?.shadowRoot;
     return {
       t: document.querySelector('video').currentTime,
-      segs: [...s.querySelectorAll('.seg')].map((c) => ({ id: c.dataset.id, time: c.querySelector('.time')?.textContent, ar: c.querySelector('.ar')?.textContent, en: c.querySelector('.en')?.textContent, meta: c.querySelector('.meta')?.textContent })),
-      overlay: ov ? { ar: ov.querySelector('.ar')?.textContent, en: ov.querySelector('.en')?.textContent, lines: (() => { const e = ov.querySelector('.en'); return e.textContent ? Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)) : 0; })() } : null,
+      segs: [...s.querySelectorAll('.seg')].map((c) => ({ id: c.dataset.id, time: c.querySelector('.time')?.textContent, ar: c.querySelector('.ar.il') ? [...c.querySelectorAll('.wa')].map((x) => x.textContent).join(' ') : c.querySelector('.ar')?.textContent, gloss: [...c.querySelectorAll('.wg')].map((x) => x.textContent).join(' | '), en: c.querySelector('.en')?.textContent, meta: c.querySelector('.meta')?.textContent })),
+      overlay: ov ? { ar: [...ov.querySelectorAll('.il .w:not([hidden]) .wa')].map((x) => x.textContent).join(' ') || ov.querySelector('.ar')?.textContent, gloss: [...ov.querySelectorAll('.il .w:not([hidden]) .wg')].map((x) => x.textContent), en: ov.querySelector('.en')?.textContent ?? '', height: Math.round(ov.querySelector('.box').getBoundingClientRect().height), shown: !ov.querySelector('.ov').classList.contains('hide') } : null,
       floatNow: document.querySelector('tarjama-float')?.shadowRoot.querySelector('.now .ar')?.textContent ?? '',
       lag: s.querySelector('.lag').textContent,
       asrMs: s.querySelector('.root').dataset.asrMs,
@@ -149,14 +155,20 @@ while ((Date.now() - start) / 1000 < seconds) {
     if (prev && val && !val.startsWith(core(prev)) && !prev.startsWith(val) && val.startsWith(prev.slice(0, 8)) && val.length > prev.length * 0.6) calm.rewrites.push(`${key}: "${prev}" → "${val}"`);
     calm.last[key] = val;
   }
-  const cap = snap.overlay?.en || '';
-  if (cap && cap !== calm.cap && cap.startsWith(calm.cap)) calm.cap = cap; // a tiny phrase joined the caption
-  else if (cap && cap !== calm.cap) {
-    if (calm.cap) calm.held.push(snap.t - calm.capAt);
-    calm.cap = cap;
-    calm.capAt = snap.t;
-    calm.maxLines = Math.max(calm.maxLines, snap.overlay.lines);
+  const ov = snap.overlay?.shown ? snap.overlay : null;
+  if (ov) calm.heights.add(ov.height);
+  // In sync: English on the video is always the English of the Arabic above it (the same transcript line).
+  if (ov?.en) {
+    const line = snap.segs.find((x) => x.en === ov.en);
+    if (!line || line.ar !== ov.ar) calm.mismatches.push(`"${ov.ar}" with "${ov.en}" (line: "${line?.ar}")`);
   }
+  // How long each line's English stays on the video.
+  const up = ov?.en || null;
+  if (up !== calm.enUp?.en) {
+    if (calm.enUp) calm.enShown.set(calm.enUp.en, (calm.enShown.get(calm.enUp.en) ?? 0) + (Date.now() - calm.enUp.at) / 1000);
+    calm.enUp = up ? { en: up, at: Date.now() } : null;
+  }
+  if (snap.lag && /behind/.test(snap.lag)) calm.lags.push(parseFloat(snap.lag.replace(/[^0-9.]/g, '')));
   for (const sg of snap.segs) {
     const prev = seen.get(sg.id);
     if (!prev) seen.set(sg.id, { ...sg, arAt: snap.t, enAt: sg.en ? snap.t : null });
@@ -173,8 +185,15 @@ const final = await page.evaluate(() => document.querySelector('tarjama-panel').
 const rows = [...seen.values()];
 console.log(`\n${rows.length} subtitle lines. Final status: ${final}. Avg speech-model time per chunk: ${lastAsrMs} ms`);
 for (const r of rows) console.log(`\n[${r.time}] ${r.meta?.trim()}\n  AR: ${r.ar}\n  EN: ${r.en}`);
-const held = calm.held.slice().sort((a, b) => a - b);
-console.log(`\nCalm display: ${calm.rewrites.length} rewrites of shown text. On video: ${held.length + 1} captions, each up ${held[0]?.toFixed(1)}–${held.at(-1)?.toFixed(1)} s (median ${held[held.length >> 1]?.toFixed(1)} s), at most ${calm.maxLines} English lines`);
+const late = calm.lags.slice(Math.floor(calm.lags.length / 3)).sort((a, b) => a - b); // after warm-up
+for (const r of rows) if (r.gloss) console.log(`  word by word: ${r.gloss}`);
+const shownFor = [...calm.enShown.values()].sort((a, b) => a - b);
+const missed = rows.filter((r) => r.en && !calm.enShown.has(r.en) && rows.indexOf(r) < rows.length - 1);
+console.log(`\nCalm display: ${calm.rewrites.length} rewrites of shown text. On-video box heights: ${[...calm.heights].sort((a, b) => a - b).join(', ')}. Behind speech (after warm-up): median ${late[late.length >> 1]?.toFixed(1)} s, range ${late[0]?.toFixed(1)}–${late.at(-1)?.toFixed(1)} s`);
+console.log(`In sync: ${calm.mismatches.length} samples with English not matching the Arabic above it. Lines whose English never reached the video: ${missed.length} of ${rows.length}. Each line's English was up for: min ${shownFor[0]?.toFixed(1)} s, median ${shownFor[shownFor.length >> 1]?.toFixed(1)} s, max ${shownFor.at(-1)?.toFixed(1)} s`);
+for (const m of calm.mismatches.slice(0, 5)) console.log('  mismatch: ' + m);
+for (const [en, secs] of [...calm.enShown].sort((a, b) => a[1] - b[1]).slice(0, 3)) console.log(`  shortest: ${secs.toFixed(1)} s "${en}"`);
+for (const m of missed.slice(0, 5)) console.log('  missed: ' + m.ar + ' → ' + m.en);
 for (const r of calm.rewrites.slice(0, 10)) console.log('  rewrite: ' + r);
 fs.writeFileSync(`${outDir}/result-${quality}${webgpu ? '-webgpu' : ''}.json`, JSON.stringify({ quality, webgpu, loadSecs, state, final, rows, log }, null, 1));
 // Rewatch: reload, don't press Start, play again: saved subtitles should appear on time with zero lag.
@@ -185,7 +204,7 @@ if (process.argv.includes('--replay')) {
   const checks = [];
   const t1 = Date.now();
   while ((Date.now() - t1) / 1000 < 30) {
-    checks.push(await page.evaluate(() => ({ t: document.querySelector('video').currentTime, ov: document.querySelector('tarjama-subtitles')?.shadowRoot.querySelector('.ar')?.textContent || '' })));
+    checks.push(await page.evaluate(() => ({ t: document.querySelector('video').currentTime, ov: [...(document.querySelector('tarjama-subtitles')?.shadowRoot.querySelectorAll('.il .w:not([hidden]) .wa') ?? [])].map((x) => x.textContent).join(' ') })));
     await page.waitForTimeout(500);
   }
   await page.screenshot({ path: `${outDir}/5-rewatch.png` });

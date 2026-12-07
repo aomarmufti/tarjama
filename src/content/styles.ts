@@ -116,6 +116,11 @@ export const PANEL_CSS = /* css */ `
 .time { font-variant-numeric: tabular-nums; padding: 2px 7px; border-radius: 6px; background: rgba(255,255,255,0.06); color: var(--text); }
 .ar { font-family: ${AR_FONT}; direction: rtl; text-align: right; font-size: 21px; line-height: 1.75; color: #fff; word-spacing: 2px; }
 .en { margin-top: 6px; font-size: 14px; line-height: 1.5; color: #c9e6dc; }
+/* Word by word: each Arabic word with its English underneath. */
+.ar.il { display: flex; flex-wrap: wrap; gap: 4px 12px; line-height: 1.4; }
+.il .w { display: inline-flex; flex-direction: column; align-items: center; }
+.il .wa { font-size: 20px; }
+.il .wg { direction: ltr; font-family: ${UI_FONT}; font-size: 11.5px; line-height: 1.3; color: #a7f3d0; white-space: nowrap; }
 .en.pending { height: 12px; width: 70%; border-radius: 6px; background: linear-gradient(90deg, rgba(255,255,255,0.05), rgba(255,255,255,0.14), rgba(255,255,255,0.05)); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 
@@ -182,13 +187,29 @@ export const OVERLAY_CSS = /* css */ `
   transition: opacity .25s ease;
 }
 .ov.hide { opacity: 0; }
+/* One caption at a time, centred, in a box that fits it (like YouTube's), never narrower than a short line. */
 .box {
-  box-sizing: border-box; max-width: 100%; padding: 4px 12px 6px; border-radius: 6px; text-align: center;
-  background: rgba(8, 8, 8, 0.75);
+  box-sizing: border-box; max-width: 100%; min-width: min(100%, 420px); padding: 6px 18px 8px; border-radius: 8px;
+  text-align: center; background: rgba(8, 8, 8, 0.78);
 }
-/* Like YouTube captions: one short caption at a time, at most 2 lines per language, in a box that fits the text. */
-/* Arabic white, English in Tarjama's gold (as in the panel and floating box), so the two read apart at a glance. */
-.ar { font-family: ${AR_FONT}; direction: rtl; color: #fff; line-height: 1.5; overflow: hidden; }
-.en { font-family: ${UI_FONT}; color: #fde68a; line-height: 1.3; overflow: hidden; }
-.ar:empty, .en:empty { display: none; }
+/* Arabic white; English for each word in soft green right under it; the whole phrase's English in gold below. */
+.ar { font-family: ${AR_FONT}; direction: rtl; color: #fff; overflow: hidden; }
+.en { font-family: ${UI_FONT}; color: #fde68a; overflow: hidden; }
+.il {
+  display: flex; flex-wrap: wrap; direction: rtl; justify-content: center; align-items: flex-start;
+  gap: 2px 16px; overflow: hidden;
+}
+.w { display: inline-flex; flex-direction: column; align-items: center; }
+.w[hidden] { display: none; }
+.wa { font-family: ${AR_FONT}; font-size: var(--ar); line-height: 1.45; color: #fff; white-space: nowrap; }
+.wg {
+  font-family: ${UI_FONT}; font-size: var(--gl); line-height: 1.3; min-height: 1.3em; color: #a7f3d0; direction: ltr;
+  white-space: nowrap; max-width: 11em; overflow: hidden; text-overflow: ellipsis;
+}
+.box[data-mode="il"] .en { margin-top: 4px; padding-top: 3px; border-top: 1px solid rgba(255,255,255,0.12); }
+.en.wait::before { content: "• • •"; opacity: .35; }
+.box[data-mode="il"] .ar, .box[data-mode="en"] .ar, .box[data-mode="ar"] .en { display: none; }
+.box:not([data-mode="il"]) .il { display: none; }
+.fresh { animation: fresh .3s ease-out; }
+@keyframes fresh { from { opacity: 0; } to { opacity: 1; } }
 `;

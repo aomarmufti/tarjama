@@ -21,9 +21,16 @@ export interface SettleOptions {
   /** A phrase whose first word was heard this long ago is cut (at a natural break if there is one), so captions
    * never wait for a long sentence to finish. */
   maxPhraseMs: number;
+  /** Cut only at the end of the shown words (never leaving shown words for the next phrase): for streaming
+   * translation, where the English shown so far must belong to the phrase being sent. */
+  cutAtShown?: boolean;
 }
 
 export const SETTLE_DEFAULTS: SettleOptions = { stableMs: 400, pauseMs: 600, minPhrase: 3, softPhrase: 4, hardPhrase: 8, maxPhraseMs: 2200 };
+
+/** For live caption cards: words settle fast (each shows with its English underneath straight away), and a phrase,
+ * one caption, is about a clause: 6-12 words, cut at a natural break where there is one, at most 4.5 s. */
+export const CAPTION_SETTLE: SettleOptions = { stableMs: 300, pauseMs: 550, minPhrase: 3, softPhrase: 6, hardPhrase: 12, maxPhraseMs: 4500, cutAtShown: true };
 
 const norm = (w: string) =>
   w
@@ -53,14 +60,20 @@ export class Settler {
   private lastChange = 0;
 
   constructor(
-    /** A finished phrase, to translate once and keep, with when its first and last words were first heard. */
-    private onPhrase: (text: string, heardFrom: number, heardTo: number) => void,
+    /** A finished phrase, to translate once and keep, with when its first and last words (and each word) were first
+     * heard. */
+    private onPhrase: (text: string, heardFrom: number, heardTo: number, heard: number[]) => void,
     private o: SettleOptions = SETTLE_DEFAULTS,
   ) {}
 
   /** Words shown right now that aren't part of a sent phrase yet (stable, never shrinks until sent). */
   get shown(): string {
     return this.words.slice(this.committed, Math.min(this.shownEnd, this.words.length)).join(' ');
+  }
+
+  /** When each shown word was first heard (performance.now). */
+  get shownHeard(): number[] {
+    return this.heard.slice(this.committed, Math.min(this.shownEnd, this.words.length));
   }
 
   /** Heard but not yet sent (shown or not): lets the caller note when a phrase started. */
@@ -85,7 +98,7 @@ export class Settler {
     const from = this.committed;
     const heard = w.map((_, i) => this.heard[i] ?? now);
     this.reset();
-    if (w.length > from) this.onPhrase(w.slice(from).join(' '), heard[from], heard[w.length - 1]);
+    if (w.length > from) this.onPhrase(w.slice(from).join(' '), heard[from], heard[w.length - 1], heard.slice(from));
   }
 
   /** Call regularly: words become stable with time, and silence means a pause. */
@@ -105,7 +118,7 @@ export class Settler {
     if (cut <= from) return;
     this.committed = cut;
     this.shownEnd = Math.max(this.shownEnd, cut);
-    this.onPhrase(this.words.slice(from, cut).join(' '), this.heard[from], this.heard[cut - 1]);
+    this.onPhrase(this.words.slice(from, cut).join(' '), this.heard[from], this.heard[cut - 1], this.heard.slice(from, cut));
   }
 
   /** Forget the sentence in progress (seek, or a new recognition session). */
@@ -120,6 +133,7 @@ export class Settler {
     let k = Math.max(this.shownEnd, this.committed);
     while (k < this.words.length && now - this.since[k] >= this.o.stableMs) k++;
     this.shownEnd = k;
+    if (this.o.cutAtShown) return this.cutShown(now);
     for (;;) {
       const end = Math.min(this.shownEnd, this.words.length);
       const n = end - this.committed;
@@ -141,5 +155,16 @@ export class Settler {
       }
       this.send(cut);
     }
+  }
+
+  private cutShown(now: number) {
+    const end = Math.min(this.shownEnd, this.words.length);
+    const n = end - this.committed;
+    if (n < this.o.minPhrase) return;
+    const next = this.words[end]; // heard but not settled yet
+    if (next !== undefined && NO_START.has(norm(next))) return; // don't split "صلى الله عليه وسلم"
+    const boundary = next !== undefined && OPENERS.has(norm(next));
+    const old = now - this.heard[this.committed] >= this.o.maxPhraseMs;
+    if ((n >= this.o.softPhrase && boundary) || n >= this.o.hardPhrase || old) this.send(end);
   }
 }

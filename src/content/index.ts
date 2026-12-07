@@ -4,7 +4,9 @@ import { DEFAULT_SETTINGS, DIALECTS, type EnginePlan, type FromEngine, type Qual
 import { VideoAudioCapture } from './capture';
 import { DEFAULT_FLOAT, FloatBox } from './float';
 import { InstantRecognizer, instantSupported } from './instant';
-import { Settler } from '../shared/settle';
+import { CAPTION_SETTLE, Settler } from '../shared/settle';
+import { CAPTION_TIMING, CaptionQueue, readingMs, type Card } from '../shared/captions';
+import { Glossary } from '../shared/gloss';
 import { SubtitleOverlay } from './overlay';
 import { PANEL_CSS } from './styles';
 
@@ -19,6 +21,8 @@ interface Segment {
   t1: number;
   ar: string;
   en: string | null;
+  /** English for each Arabic word (word by word), when known. */
+  gloss?: (string | null)[];
   lag?: number;
 }
 
@@ -228,7 +232,18 @@ async function main() {
     ovSize.textContent = `${Math.round(settings.overlaySize * 100)}%`;
     ovShowBtn.textContent = settings.overlayShow === 'both' ? 'ع + En' : settings.overlayShow === 'en' ? 'En' : 'ع';
     ovShowBtn.title = 'Show Arabic, English or both on the video';
-    overlay.setStyle(settings.overlaySize, settings.overlayShow);
+    overlay.setStyle(settings.overlaySize, settings.overlayShow, settings.wordByWord);
+  };
+  const wbw = el('label', 'switch', `<input type="checkbox"><span class="track"></span>`);
+  const wbwInput = wbw.querySelector('input')!;
+  wbwInput.checked = settings.wordByWord;
+  const wbwField = el('div', 'field');
+  wbwField.append(el('span', '', 'Word by word: English under each Arabic word'), wbw);
+  wbwInput.onchange = () => {
+    settings.wordByWord = wbwInput.checked;
+    save();
+    renderOv();
+    renderAll();
   };
   const resizeOv = (d: number) => {
     settings.overlaySize = Math.round(Math.max(0.5, Math.min(1.8, settings.overlaySize + d)) * 10) / 10;
@@ -260,6 +275,8 @@ async function main() {
     engineCtl,
     engineHint,
     ovField,
+    wbwField,
+    el('p', 'hint', 'Each Arabic word gets its own English right underneath, so you can see which words go together and pick up the language as you watch. The whole sentence\'s English is shown below it.'),
     privateOnly,
     chromeField,
     el('p', 'hint', 'Chrome\'s translator runs on your computer and is very fast. When it isn\'t ready, Tarjama uses its own quick translator, or a slower dialect-aware one (NLLB) if you turn that on.'),
@@ -414,7 +431,9 @@ async function main() {
     clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => {
       const k = `tx:${videoKey}`;
-      const data = segments.filter((s) => s.ar).map(({ t0, t1, ar, en }) => ({ t0, t1, ar, en }));
+      const data = segments
+        .filter((s) => s.ar)
+        .map(({ t0, t1, ar, en, gloss }) => ({ t0, t1, ar, en, ...(gloss?.some(Boolean) ? { gloss: gloss.map((g) => g ?? '') } : {}) }));
       if (data.length) chrome.storage.local.set({ [k]: data });
     }, 800);
   }
@@ -439,7 +458,17 @@ async function main() {
     const lagTxt = s.lag !== undefined ? ` · ${s.lag.toFixed(1)}s behind` : '';
     card.innerHTML = `<div class="meta"><span class="time">${fmtTime(s.t0)}</span><span>${lagTxt}</span></div>`;
     const ar = el('div', 'ar');
-    ar.textContent = s.ar;
+    if (settings.wordByWord && s.gloss?.some(Boolean)) {
+      // Each Arabic word with its English underneath.
+      ar.classList.add('il');
+      s.ar.split(/\s+/).forEach((w, i) => {
+        const col = el('span', 'w');
+        col.append(el('span', 'wa'), el('span', 'wg'));
+        col.firstChild!.textContent = w;
+        col.lastChild!.textContent = s.gloss?.[i] ?? '';
+        ar.append(col);
+      });
+    } else ar.textContent = s.ar;
     const en = el('div', s.en === null ? 'en pending' : 'en');
     en.textContent = s.en ?? '';
     card.append(ar, en);
@@ -478,21 +507,24 @@ async function main() {
     if (!after) follow();
   }
 
-  // What to show right now: the segment covering the playhead (synced), else the newest live line.
+  // What to show right now: the segment covering the playhead (synced), else the newest live line. A line stays up
+  // long enough to read (like YouTube and Netflix captions), until the next one starts.
   let lastLiveId = -1;
   let lastLiveAt = 0;
   let currentId = -1;
+  const lineView = (s: Segment) => ({ key: `s${s.id}`, ar: s.ar.split(/\s+/).filter(Boolean), gloss: s.gloss ?? [], en: s.en });
   setInterval(() => {
     const v = findVideo();
     if (!v) return;
     const t = v.currentTime;
     let cur = segments.find((s) => t >= s.t0 - 0.15 && t <= s.t1 + 0.6);
-    if (!cur && running && performance.now() - lastLiveAt < 7000) cur = segments.find((s) => s.id === lastLiveId);
-    if (instant) settler.tick(performance.now()); // words settle with time; silence = the speaker paused
-    if (!renderInstantOverlay()) {
-      if (cur) overlay.show(tail(cur.ar, 160), tail(cur.en ?? '', 220));
-      else overlay.clear();
+    if (!cur) {
+      let prev: Segment | undefined;
+      for (const s of segments) if (s.t0 <= t && (!prev || s.t0 > prev.t0)) prev = s;
+      if (prev && t <= prev.t0 + readingMs(prev.en ?? prev.ar) / 1000) cur = prev;
     }
+    if (!cur && running && performance.now() - lastLiveAt < 7000) cur = segments.find((s) => s.id === lastLiveId);
+    if (!renderInstantOverlay()) overlay.render(cur ? lineView(cur) : null);
     if (!running) floatBox.setNow(cur?.ar ?? '', cur?.en ?? '');
     const id = cur?.id ?? -1;
     if (id !== currentId) {
@@ -511,78 +543,183 @@ async function main() {
   let translator: any = null;
   let plan: EnginePlan | null = null;
   let instant: InstantRecognizer | null = null;
-  // Instant mode. Google's guesses keep changing, so the Settler only lets through words that have stopped changing,
-  // and groups them into short phrases that are each translated once: what's on screen only ever grows.
+  // Instant mode, as caption cards (src/shared/captions.ts), one per spoken phrase:
+  //  - Arabic: a word appears once Google has stopped changing it (Settler), and is never taken back.
+  //  - Under each Arabic word, its English (looked up on its own as soon as the word appears), so you can see which
+  //    English goes with which Arabic, a word or so behind the speaker.
+  //  - Under that, the whole phrase's English, once the phrase is finished. The Arabic and English on screen always
+  //    belong to the same phrase, and a caption stays up long enough to read before the next one replaces it.
   // Google returns its first guess at a word roughly this long after it's spoken (an estimate: it can't be measured
   // from here). Added to every "behind" figure so the number shown is honest, and used to time saved lines.
   const RECOGNITION_DELAY = 0.5;
-  /** When (performance.now) each live line's first word was heard, for measuring how far behind its caption is. */
-  const heardAt = new Map<number, number>();
   let instantId = 0;
-  const settler = new Settler((text, from, to) => {
-    const v = findVideo();
-    if (v) addInstantLine(v, text, from, to);
-    showLiveWords();
-  });
-  /** Show the settled words of the phrase in progress (floating box + video). */
-  function showLiveWords() {
-    floatBox.setNow(settler.shown, '');
-    renderInstantOverlay();
-  }
-  // On the video, like YouTube captions: one finished phrase at a time (Arabic with its English), shown whole and
-  // replaced by the next, instead of a growing block of text. The words still settling show in the floating box.
-  // A caption is one or more finished lines; its text is read from them, so a line that gets a better
-  // translation (a leftover word joined it) updates the caption in place.
-  let caption: { segs: Segment[]; at: number; hold: number } | null = null;
-  let captionQueue: Segment[] = [];
   const words = (t: string) => (t ? t.split(/\s+/).length : 0);
-  const capAr = (segs: Segment[]) => segs.map((x) => x.ar).join(' ');
-  const capEn = (segs: Segment[]) => segs.map((x) => shownEn.get(x.id) ?? '').filter(Boolean).join(' ');
-  /** English as first shown for each live line. A later, better translation (after a leftover word joined the
-   * line) replaces it on screen only if it just adds to the end; otherwise only the saved transcript gets it. */
-  const shownEn = new Map<number, string>();
-  const core = (t: string) => t.replace(/[\s.,!?…]+$/, '').toLowerCase();
-  function updateShownEn(s: Segment): boolean {
-    const old = shownEn.get(s.id);
-    if (!s.en || (old !== undefined && !core(s.en).startsWith(core(old)))) return false;
-    shownEn.set(s.id, s.en);
-    return true;
-  }
-  function showCaption(seg: Segment) {
-    if (!caption?.segs.includes(seg) && !captionQueue.includes(seg)) captionQueue.push(seg);
-    renderInstantOverlay();
-  }
-  /** Put the next caption up, but give the current one time to be read first (unless we're falling behind). */
-  function nextCaption() {
-    while (captionQueue.length) {
-      const now = performance.now();
-      const seg = captionQueue[0];
-      const cur = caption && now - caption.at < caption.hold ? caption : null;
-      const curEn = cur ? capEn(cur.segs) || capAr(cur.segs) : '';
-      const minRead = cur ? Math.min(2500, 900 + 120 * words(curEn)) : 0;
-      const young = cur && now - cur.at < minRead;
-      // A tiny phrase, or one arriving while the current caption is still being read, joins it if both fit.
-      const joined = cur ? [...cur.segs, seg] : [seg];
-      const small = words(seg.en || seg.ar) <= 3 || words(curEn) <= 3;
-      const join = cur && (small || young) && overlay.fits('ar', capAr(joined)) && overlay.fits('en', capEn(joined));
-      if (!join && young && captionQueue.length < 3) return; // wait a moment
-      captionQueue.shift();
-      noteInstantLag(seg); // measured when it's actually on the video
-      const segs = join ? joined : [seg];
-      // On screen until the next caption, or long enough to read once the speaker stops.
-      const hold = Math.min(7000, 2500 + 300 * words(capEn(segs) || capAr(segs)));
-      caption = join && cur ? { segs, at: cur.at, hold: hold + (now - cur.at) } : { segs, at: now, hold };
+  const cards = new CaptionQueue(CAPTION_TIMING, (c) => {
+    // Time to read the phrase's English (or Arabic, if that's all that's shown), plus a glance at each word's English.
+    const text = settings.overlayShow === 'ar' ? c.ar.join(' ') : (c.en ?? c.ar.join(' '));
+    const extra = settings.overlayShow === 'both' && settings.wordByWord ? 80 * c.ar.length : 0;
+    return readingMs(text) + extra;
+  });
+  const segOf = new WeakMap<Card, Segment>();
+  let liveShown = 0; // words of the phrase being spoken already on a card
+  const settler = new Settler((text, from, to, heard) => {
+    const v = findVideo();
+    if (v) finishPhrase(v, text, from, to, heard);
+  }, CAPTION_SETTLE);
+
+  /** After every change from Google (and regularly): put newly settled words on the caption, and look them up. */
+  function showLiveWords() {
+    const shown = settler.shown;
+    const w = shown ? shown.split(' ') : [];
+    if (w.length > liveShown) {
+      cards.addWords(w.slice(liveShown), settler.shownHeard.slice(liveShown));
+      liveShown = w.length;
+      glossCard(cards.cards[cards.cards.length - 1]);
     }
+    floatBox.setNow(shown, '');
+    renderInstantOverlay();
   }
 
   function renderInstantOverlay(): boolean {
     if (!instant || !running) return false;
-    nextCaption();
-    if (caption && performance.now() - caption.at > caption.hold) caption = null;
-    if (caption) overlay.show(capAr(caption.segs), capEn(caption.segs));
-    else overlay.clear();
+    const c = cards.current(performance.now());
+    overlay.render(c ? { key: c.id, ar: c.ar, gloss: c.gloss, en: c.en } : null);
+    if (c) measureLag(c);
     return true;
   }
+
+  // How far behind the speaker the English is, from when the Arabic it goes with was heard to when it's on the video
+  // (plus Google's delay): each word's English when shown word by word, otherwise the phrase's.
+  const measured = new WeakMap<Card, { n: number; lags: number[] }>();
+  function measureLag(c: Card) {
+    const v = findVideo();
+    if (!v || v.paused || !settings.showOverlay) return;
+    let m = measured.get(c);
+    if (!m) measured.set(c, (m = { n: 0, lags: [] }));
+    const now = performance.now();
+    const add = (heard: number) => {
+      const secs = (now - heard) / 1000 + RECOGNITION_DELAY;
+      m.lags.push(secs);
+      lags.push(secs);
+      if (lags.length > 16) lags.shift();
+    };
+    if (settings.overlayShow === 'both' && settings.wordByWord) {
+      while (m.n < c.ar.length && c.gloss[m.n] !== null) add(c.heard[m.n++]);
+    } else if (m.n === 0 && (settings.overlayShow === 'ar' || c.en !== null)) {
+      m.n = 1;
+      add(c.heard[0]);
+    } else return;
+    if (!m.lags.length) return;
+    const avg = lags.reduce((a, b) => a + b, 0) / lags.length;
+    lag.textContent = `≈ ${avg.toFixed(1)}s behind speech`;
+    root.dataset.lag = avg.toFixed(2);
+    const s = segOf.get(c);
+    if (s) s.lag = m.lags.reduce((a, b) => a + b, 0) / m.lags.length;
+  }
+
+  // Translations, one at a time: finished phrases first (in order), then each new word on its own.
+  const finals: Card[] = [];
+  type GlossJob = { owner: object; index: number; word: string; set: (g: string) => void; urgent: () => boolean };
+  const glossJobs: GlossJob[] = [];
+  const glossary = new Glossary((w) => (translator ?? portTranslator)!.translate(w));
+  let trBusy = false;
+  async function pumpTranslations() {
+    if (trBusy) return;
+    trBusy = true;
+    try {
+      for (;;) {
+        const tr = translator ?? portTranslator;
+        if (!tr) break;
+        const c = finals.shift();
+        if (c) {
+          const ar = c.ar.join(' ');
+          const en = await tr.translate(ar).catch(() => null);
+          if (en && c.ar.join(' ') === ar) applyFinal(c, en); // (a leftover word joined it meanwhile: asked again)
+          continue;
+        }
+        // Words on the caption on screen (or about to be) first; then the rest, for the saved transcript.
+        let i = glossJobs.findIndex((j) => j.urgent());
+        if (i < 0 && glossJobs.length) i = 0;
+        if (i < 0) break;
+        const [job] = glossJobs.splice(i, 1);
+        const g = await glossary.lookup(job.word).catch(() => null);
+        if (g !== null) job.set(g);
+      }
+    } finally {
+      trBusy = false;
+    }
+  }
+
+  /** Look up the English for each of a card's words not known yet. */
+  function glossCard(c: Card) {
+    let known = false;
+    c.ar.forEach((w, i) => {
+      if (c.gloss[i] !== null || glossJobs.some((j) => j.owner === c && j.index === i)) return;
+      const g = glossary.peek(w);
+      if (g !== undefined) {
+        c.gloss[i] = g;
+        known = true;
+        return;
+      }
+      glossJobs.push({
+        owner: c,
+        index: i,
+        word: w,
+        set: (g) => {
+          c.gloss[i] = g;
+          syncSeg(c);
+          renderInstantOverlay();
+        },
+        urgent: () => cards.cards.includes(c),
+      });
+    });
+    if (known) syncSeg(c);
+    void pumpTranslations();
+  }
+
+  /** Same, for a line of the saved transcript (private mode). */
+  function glossSeg(s: Segment) {
+    const w = s.ar.split(/\s+/).filter(Boolean);
+    const gloss: (string | null)[] = w.map((x) => glossary.peek(x) ?? null);
+    s.gloss = gloss;
+    w.forEach((x, i) => {
+      if (gloss[i] !== null) return;
+      glossJobs.push({
+        owner: s,
+        index: i,
+        word: x,
+        set: (g) => {
+          if (s.gloss !== gloss) return; // the line was replaced
+          gloss[i] = g;
+          renderSeg(s);
+          saveCache();
+        },
+        urgent: () => s.id === lastLiveId,
+      });
+    });
+    void pumpTranslations();
+  }
+
+  /** Copy a card's words and English to its line in the transcript. */
+  function syncSeg(c: Card) {
+    const s = segOf.get(c);
+    if (!s) return;
+    s.gloss = [...c.gloss];
+    renderSeg(s);
+    saveCache();
+  }
+
+  function applyFinal(c: Card, en: string) {
+    cards.setEn(c, en, performance.now());
+    renderInstantOverlay();
+    const s = segOf.get(c);
+    if (s) {
+      s.en = en;
+      floatBox.setLineEn(s.id, en);
+      syncSeg(c);
+    }
+  }
+
   const pending = new Map<number, Segment>();
   const lags: number[] = [];
   const asrMs: number[] = [];
@@ -623,6 +760,8 @@ async function main() {
    */
   let translatorPending: Promise<void> | null = null;
   async function setupChromeTranslator() {
+    const fake = document.getElementById('tarjama-test-translator');
+    if (fake && !translator) translator = fakeTranslator(JSON.parse(fake.textContent || '{}'));
     const T = (self as any).Translator;
     if (!settings.useChromeTranslator || !T || translator || translatorPending) return;
     try {
@@ -641,7 +780,8 @@ async function main() {
           translator = tr;
           console.info('[tarjama] Chrome translator ready');
           // The first translation is slow (the model loads): do it now, before the first real line needs it.
-          trChain = trChain.then(() => tr.translate('السلام عليكم').catch(() => {}));
+          void tr.translate('السلام عليكم').catch(() => {});
+          void pumpTranslations(); // phrases may be waiting for it
         },
         () => {},
       );
@@ -664,16 +804,6 @@ async function main() {
     }
   }
 
-  /** Instant mode: from when the phrase's first word was spoken to when its English is on screen. */
-  function noteInstantLag(s: Segment) {
-    const at = heardAt.get(s.id);
-    heardAt.delete(s.id);
-    const v = findVideo();
-    if (at === undefined || !v || v.paused) return;
-    noteLag(s, (performance.now() - at) / 1000 + RECOGNITION_DELAY);
-    renderSeg(s);
-  }
-
   function noteLag(s: Segment, seconds: number) {
     s.lag = Math.max(0, seconds);
     lags.push(s.lag);
@@ -686,13 +816,9 @@ async function main() {
 
   function finishSeg(s: Segment, _ms: number) {
     const v = findVideo();
-    if (v && !v.paused && !instant) noteLag(s, v.currentTime - s.t1); // instant mode measures when it's on screen
+    if (v && !v.paused) noteLag(s, v.currentTime - s.t1);
     renderSeg(s);
-    if (s.en !== null && (!instant || updateShownEn(s))) floatBox.setLineEn(s.id, s.en);
-    if (instant && s.en && running) {
-      if (settings.showOverlay && settings.overlayShow !== 'ar') showCaption(s);
-      else noteInstantLag(s);
-    }
+    if (s.en !== null) floatBox.setLineEn(s.id, s.en);
     saveCache();
   }
 
@@ -737,11 +863,18 @@ async function main() {
       insertSeg(s);
       floatBox.addLine(s.id, s.ar, null);
       pending.set(-msg.id, s); // the engine's 'mt' answer is keyed by chunk id
-      if (translator) void translateSeg(s, msg.id);
+      if (translator) {
+        void translateSeg(s, msg.id);
+        glossSeg(s); // word by word (only with Chrome's translator: the bundled one is busy with whole lines)
+      }
+    } else if (msg.type === 'mt' && instant) {
+      const answer = portAnswers.get(msg.id);
+      portAnswers.delete(msg.id);
+      answer?.(msg.text || '');
     } else if (msg.type === 'mt') {
       const s = pending.get(-msg.id);
       pending.delete(-msg.id);
-      if (!s || (s.en !== null && !instant)) return; // (private mode: Chrome's translator answered first)
+      if (!s || s.en !== null) return; // Chrome's translator answered first
       s.en = msg.text;
       finishSeg(s, msg.ms);
     } else if (msg.type === 'fallback') {
@@ -791,6 +924,7 @@ async function main() {
         port.onMessage.addListener(onEngine);
         port.onDisconnect.addListener(() => (port = null));
         port.postMessage({ type: 'init', quality: settings.quality, needMt: true, betterMt: settings.betterTranslation, mtOnly: true });
+        usePortTranslator();
       }
     }
     const rec = new InstantRecognizer(v, settings.dialect, {
@@ -832,70 +966,77 @@ async function main() {
     v.addEventListener('seeking', onSeek);
   }
 
+  // Words settle with time (and silence means the speaker paused), not only when Google sends something new.
+  setInterval(() => {
+    if (!instant || !running) return;
+    settler.tick(performance.now());
+    showLiveWords();
+  }, 60);
+
   function resetLive() {
     settler.reset();
-    caption = null;
-    captionQueue = [];
-    shownEn.clear();
+    liveShown = 0;
+    cards.clear();
+    finals.length = 0;
+    glossJobs.length = 0;
     floatBox.setNow('', '');
-    renderInstantOverlay();
+    overlay.render(null);
   }
 
-  // Phrases are translated one at a time, in order, so the English is appended in the order it was spoken.
-  let trChain: Promise<unknown> = Promise.resolve();
-  function addInstantLine(v: HTMLVideoElement, text: string, heardFrom: number, heardTo: number) {
-    // Video time when the first and last words were spoken (heard, less Google's delay).
+  /** A phrase is finished (pause, Google ended the sentence, or it got long): keep it, and translate it whole. */
+  function finishPhrase(v: HTMLVideoElement, text: string, _heardFrom: number, _heardTo: number, heard: number[]) {
+    const w = text.split(' ');
     const now = performance.now();
+    const rest = Math.min(liveShown, w.length);
+    liveShown = 0;
+    // A word or two left at a pause means little alone ("من" → "Who?"): it joins the phrase before it, if that's
+    // still up or waiting, and that phrase is translated again as a whole.
+    const c = cards.finish(w.slice(rest), heard.slice(rest), now);
+    if (!c) return;
+    const ar = c.ar.join(' ');
+    // Video time when the first and last words were spoken (heard, less Google's delay).
     const rate = v.paused ? 0 : v.playbackRate;
     const at = (p: number) => v.currentTime - ((now - p) / 1000) * rate - RECOGNITION_DELAY;
-    const t0 = Math.max(0, at(heardFrom));
-    const t1 = Math.max(t0 + 0.4, at(heardTo) + 0.4);
-    // A word or two left over at a pause means little alone ("من" → "Who?"): it joins the line just before it,
-    // which is translated again as a whole.
-    const prev = segments.find((x) => x.id === lastLiveId);
-    if (prev && words(text) <= 2 && now - lastLiveAt < 3000 && words(prev.ar) + words(text) <= 11) {
-      prev.ar = `${prev.ar} ${text}`;
-      prev.t1 = Math.max(prev.t1, t1);
+    const t0 = Math.max(0, at(c.heard[0]));
+    const t1 = Math.max(t0 + 0.4, at(c.heard[c.heard.length - 1]) + 0.4);
+    let s = segOf.get(c);
+    if (s) {
+      s.ar = ar;
+      s.t1 = Math.max(s.t1, t1);
+      floatBox.setLineAr(s.id, ar);
+    } else if (!covered(t0, t1)) {
+      s = { id: ++segId, t0, t1, ar, en: null };
+      segOf.set(c, s);
+      segments.push(s);
+      lastLiveId = s.id;
       lastLiveAt = now;
-      renderSeg(prev);
-      floatBox.setLineAr(prev.id, prev.ar);
-      if (settings.overlayShow === 'ar') renderInstantOverlay();
-      translateInstant(prev);
-      return;
+      insertSeg(s);
+      floatBox.addLine(s.id, ar, null);
     }
-    if (covered(t0, t1)) return; // already in the saved transcript
-    const s: Segment = { id: ++segId, t0, t1, ar: text, en: null };
-    heardAt.set(s.id, heardFrom);
-    segments.push(s);
-    lastLiveId = s.id;
-    lastLiveAt = now;
-    insertSeg(s);
-    floatBox.addLine(s.id, s.ar, null);
-    if (settings.overlayShow === 'ar') showCaption(s);
-    translateInstant(s);
+    glossCard(c);
+    syncSeg(c);
+    if (!finals.includes(c)) finals.push(c);
+    void pumpTranslations();
   }
 
-  function translateInstant(s: Segment) {
-    if (translator) {
-      const tr = translator;
-      trChain = trChain.then(() => {
-        const ar = s.ar; // the line's text when its turn comes (a leftover word may have joined it)
-        return tr.translate(ar).then(
-          (en: string) => {
-            if (s.ar !== ar) return; // changed meanwhile: the newer request will answer
-            s.en = en;
-            finishSeg(s, 0);
-          },
-          () => {},
-        );
-      });
-    } else if (port) {
-      const id = ++instantId;
-      pending.set(-id, s);
-      port.postMessage({ type: 'translate', id, text: s.ar, dialect: settings.dialect });
-    }
+  // Without Chrome's translator, the engine's bundled one (slower) answers the same requests.
+  const portAnswers = new Map<number, (en: string) => void>();
+  let portTranslator: { translate(text: string): Promise<string> } | null = null;
+  function usePortTranslator() {
+    portTranslator = {
+      translate: (text: string) =>
+        new Promise<string>((resolve, reject) => {
+          if (!port) return reject(new Error('no engine'));
+          const id = ++instantId;
+          const timer = setTimeout(() => portAnswers.delete(id) && reject(new Error('timed out')), 20_000);
+          portAnswers.set(id, (en) => {
+            clearTimeout(timer);
+            resolve(en);
+          });
+          port.postMessage({ type: 'translate', id, text, dialect: settings.dialect });
+        }),
+    };
   }
-
 
   /** Whisper on this computer (the original engine). */
   async function startPrivate(v: HTMLVideoElement) {
@@ -962,6 +1103,9 @@ async function main() {
   const onPause = () => chunker?.flush();
 
   function stop() {
+    for (const answer of portAnswers.values()) answer('');
+    portAnswers.clear();
+    portTranslator = null;
     running = false;
     instant?.stop();
     instant = null;
@@ -1006,10 +1150,16 @@ async function main() {
   await loadCache();
 }
 
-/** The end of a long line, cut at a word, so subtitles never grow past a couple of lines. */
-function tail(text: string, max: number) {
-  if (text.length <= max) return text;
-  const cut = text.slice(-max);
-  const sp = cut.indexOf(' ');
-  return `… ${sp > 0 && sp < 30 ? cut.slice(sp + 1) : cut}`;
+/**
+ * Stand-in for Chrome's translator used by the end-to-end test (Chromium builds have none). The page provides
+ * <script type="application/json" id="tarjama-test-translator">{"word": "english", ...}</script>; a phrase is
+ * translated word by word, unknown words in [brackets].
+ */
+function fakeTranslator(dict: Record<string, string>) {
+  return {
+    translate: (text: string) =>
+      new Promise<string>((resolve) =>
+        setTimeout(() => resolve(text.split(/\s+/).map((w) => dict[w] ?? `[${w}]`).join(' ')), 20 + 4 * text.length),
+      ),
+  };
 }
