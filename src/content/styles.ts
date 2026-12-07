@@ -187,7 +187,8 @@ export const OVERLAY_CSS = /* css */ `
   background: rgba(8, 8, 8, 0.75);
 }
 /* Like YouTube captions: one short caption at a time, at most 2 lines per language, in a box that fits the text. */
-.ar { font-family: ${AR_FONT}; direction: rtl; color: rgba(255,255,255,0.82); line-height: 1.5; overflow: hidden; }
-.en { font-family: ${UI_FONT}; color: #fff; line-height: 1.3; overflow: hidden; }
+/* Arabic white, English in Tarjama's gold (as in the panel and floating box), so the two read apart at a glance. */
+.ar { font-family: ${AR_FONT}; direction: rtl; color: #fff; line-height: 1.5; overflow: hidden; }
+.en { font-family: ${UI_FONT}; color: #fde68a; line-height: 1.3; overflow: hidden; }
 .ar:empty, .en:empty { display: none; }
 `;
