@@ -20,7 +20,7 @@ export interface SettleOptions {
   hardPhrase: number;
 }
 
-export const SETTLE_DEFAULTS: SettleOptions = { stableMs: 600, pauseMs: 900, minPhrase: 3, softPhrase: 6, hardPhrase: 11 };
+export const SETTLE_DEFAULTS: SettleOptions = { stableMs: 450, pauseMs: 700, minPhrase: 3, softPhrase: 5, hardPhrase: 9 };
 
 const norm = (w: string) =>
   w

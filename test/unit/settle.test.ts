@@ -2,9 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Settler } from '../../src/shared/settle';
 
+// Fixed timings, so the tests check the behaviour rather than the current tuning of the defaults.
+const OPTS = { stableMs: 600, pauseMs: 900, minPhrase: 3, softPhrase: 6, hardPhrase: 11 };
+
 function setup() {
   const phrases: string[] = [];
-  const s = new Settler((p) => phrases.push(p));
+  const s = new Settler((p) => phrases.push(p), OPTS);
   return { s, phrases };
 }
 

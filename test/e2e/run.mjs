@@ -123,7 +123,7 @@ if (state.state === 'error') { console.log(log.join('\n')); await ctx.close(); s
 // Play from the start and sample the UI every 250 ms.
 await page.evaluate(() => { const v = document.querySelector('video'); v.currentTime = 0; return v.play(); });
 const seen = new Map();
-const calm = { last: {}, rewrites: [], sizes: new Set() };
+const calm = { last: {}, rewrites: [], cap: '', capAt: 0, held: [], maxLines: 0 };
 let lastAsrMs = '';
 const shots = new Set([25, 55, 90]);
 const start = Date.now();
@@ -134,7 +134,7 @@ while ((Date.now() - start) / 1000 < seconds) {
     return {
       t: document.querySelector('video').currentTime,
       segs: [...s.querySelectorAll('.seg')].map((c) => ({ id: c.dataset.id, time: c.querySelector('.time')?.textContent, ar: c.querySelector('.ar')?.textContent, en: c.querySelector('.en')?.textContent, meta: c.querySelector('.meta')?.textContent })),
-      overlay: ov ? { ar: ov.querySelector('.ar')?.textContent, en: ov.querySelector('.en')?.textContent, box: (() => { const r = ov.querySelector('.box').getBoundingClientRect(); return `${Math.round(r.width)}x${Math.round(r.height)}`; })() } : null,
+      overlay: ov ? { ar: ov.querySelector('.ar')?.textContent, en: ov.querySelector('.en')?.textContent, lines: (() => { const e = ov.querySelector('.en'); return e.textContent ? Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)) : 0; })() } : null,
       floatNow: document.querySelector('tarjama-float')?.shadowRoot.querySelector('.now .ar')?.textContent ?? '',
       lag: s.querySelector('.lag').textContent,
       asrMs: s.querySelector('.root').dataset.asrMs,
@@ -148,7 +148,14 @@ while ((Date.now() - start) / 1000 < seconds) {
     if (prev && val && !val.startsWith(prev) && !prev.startsWith(val) && val.startsWith(prev.slice(0, 8)) && val.length > prev.length * 0.6) calm.rewrites.push(`${key}: "${prev}" → "${val}"`);
     calm.last[key] = val;
   }
-  if (snap.overlay?.ar || snap.overlay?.en) calm.sizes.add(snap.overlay.box);
+  const cap = snap.overlay?.en || '';
+  if (cap && cap !== calm.cap && cap.startsWith(calm.cap)) calm.cap = cap; // a tiny phrase joined the caption
+  else if (cap && cap !== calm.cap) {
+    if (calm.cap) calm.held.push(snap.t - calm.capAt);
+    calm.cap = cap;
+    calm.capAt = snap.t;
+    calm.maxLines = Math.max(calm.maxLines, snap.overlay.lines);
+  }
   for (const sg of snap.segs) {
     const prev = seen.get(sg.id);
     if (!prev) seen.set(sg.id, { ...sg, arAt: snap.t, enAt: sg.en ? snap.t : null });
@@ -164,7 +171,8 @@ const final = await page.evaluate(() => document.querySelector('tarjama-panel').
 const rows = [...seen.values()];
 console.log(`\n${rows.length} subtitle lines. Final status: ${final}. Avg speech-model time per chunk: ${lastAsrMs} ms`);
 for (const r of rows) console.log(`\n[${r.time}] ${r.meta?.trim()}\n  AR: ${r.ar}\n  EN: ${r.en}`);
-console.log(`\nCalm display: ${calm.rewrites.length} rewrites of shown text, on-video box sizes seen: ${[...calm.sizes].join(', ')}`);
+const held = calm.held.slice().sort((a, b) => a - b);
+console.log(`\nCalm display: ${calm.rewrites.length} rewrites of shown text. On video: ${held.length + 1} captions, each up ${held[0]?.toFixed(1)}–${held.at(-1)?.toFixed(1)} s (median ${held[held.length >> 1]?.toFixed(1)} s), at most ${calm.maxLines} English lines`);
 for (const r of calm.rewrites.slice(0, 10)) console.log('  rewrite: ' + r);
 fs.writeFileSync(`${outDir}/result-${quality}${webgpu ? '-webgpu' : ''}.json`, JSON.stringify({ quality, webgpu, loadSecs, state, final, rows, log }, null, 1));
 // Rewatch: reload, don't press Start, play again: saved subtitles should appear on time with zero lag.

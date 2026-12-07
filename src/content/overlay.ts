@@ -54,13 +54,14 @@ export class SubtitleOverlay {
     this.enEl.style.display = show === 'ar' ? 'none' : '';
   }
 
-  /** Would this text fit in its (fixed-size) area of the box? */
+  /** Would this text fit in its language's lines (at most 2, like TV and YouTube captions)? */
   fits(kind: 'ar' | 'en', text: string): boolean {
     const el = kind === 'ar' ? this.arEl : this.enEl;
-    if (el.style.display === 'none' || !el.clientHeight) return true;
+    const max = parseFloat(el.style.maxHeight);
+    if (el.style.display === 'none' || !max) return true;
     const old = el.textContent;
     el.textContent = text;
-    const ok = el.scrollHeight <= el.clientHeight + 1;
+    const ok = el.scrollHeight <= max + 1;
     el.textContent = old;
     return ok;
   }
@@ -78,9 +79,10 @@ export class SubtitleOverlay {
 
   show(ar: string, en: string) {
     this.position();
-    if (this.fittedW !== this.box.offsetWidth) {
+    const w = this.ov.offsetWidth;
+    if (this.fittedW !== w) {
       // The player changed size (fullscreen, theatre mode): fit the text again.
-      this.fittedW = this.box.offsetWidth;
+      this.fittedW = w;
       this.arText = this.enText = '\u0000';
     }
     if (this.arText !== ar) this.arEl.textContent = this.fit('ar', (this.arText = ar));
@@ -103,28 +105,24 @@ export class SubtitleOverlay {
     if (!v) return;
     const r = v.getBoundingClientRect();
     if (r.width < 50) return;
-    const w = Math.min(r.width * 0.86, 1100);
-    const arSize = Math.round(Math.max(17, Math.min(34, r.width / 30)) * this.scale);
-    const enSize = Math.round(arSize * (this.arEl.style.display === 'none' ? 0.85 : 0.68));
+    const w = Math.min(r.width * 0.84, 1100);
+    // English is the main line (YouTube-caption size); Arabic sits above it, a touch smaller.
+    const enSize = Math.round(Math.max(16, Math.min(34, r.width / 42)) * this.scale);
+    const arSize = Math.round(enSize * (this.showLangs === 'ar' ? 1.1 : 0.92));
     const s = this.ov.style;
     s.left = `${r.left + (r.width - w) / 2}px`;
     s.width = `${w}px`;
     // sit above YouTube's control bar
     s.bottom = `${Math.max(8, window.innerHeight - r.bottom + Math.max(48, r.height * 0.1))}px`;
-    // The box keeps one size (2 lines per language, 3 if only one is shown): text appears in place instead of the
-    // box growing and shrinking around every word.
-    const lines = this.showLangs === 'both' ? 2 : 3;
-    const box = `${w}px`;
-    if (this.box.style.width !== box) this.box.style.width = box;
-    this.setArea(this.arEl, arSize, 1.6, lines);
-    this.setArea(this.enEl, enSize, 1.4, lines);
+    this.setArea(this.arEl, arSize, 1.5, 2);
+    this.setArea(this.enEl, enSize, 1.3, 2);
   }
 
   private setArea(el: HTMLDivElement, size: number, lh: number, lines: number) {
     const fs = `${size}px`;
     const h = `${Math.ceil(size * lh * lines)}px`;
     if (el.style.fontSize !== fs) el.style.fontSize = fs;
-    if (el.style.height !== h) el.style.height = h;
+    if (el.style.maxHeight !== h) el.style.maxHeight = h;
   }
 
   destroy() {
