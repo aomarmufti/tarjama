@@ -580,6 +580,13 @@ async function main() {
         showNotice('The translation engine stopped. Press Start to restart it.', true);
       }
     });
+    const heard = new Promise<void>((r) => port!.onMessage.addListener(() => r()));
+    const silent = setTimeout(() => {
+      if (!running || root.dataset.state !== 'loading' || chip.textContent !== 'Starting…') return;
+      setState('error', 'Engine not responding');
+      showNotice('The translation engine did not respond. Go to chrome://extensions, click the reload arrow on Tarjama, reload this page, and press Start again.', true);
+    }, 30000);
+    void heard.then(() => clearTimeout(silent));
     port.postMessage({
       type: 'init',
       quality: settings.quality,

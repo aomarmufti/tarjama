@@ -20,7 +20,10 @@ export function probeGpu(): Promise<GpuInfo> {
   gpuCache ??= (async () => {
     const none: GpuInfo = { available: false, f16: false, weak: false, integrated: false, name: '' };
     try {
-      const adapter = await (navigator as any).gpu?.requestAdapter();
+      const adapter = await Promise.race([
+        (navigator as any).gpu?.requestAdapter(),
+        new Promise((r) => setTimeout(() => r(null), 5000)), // some broken GPU drivers never answer
+      ]);
       if (!adapter) return none;
       const info = adapter.info || {};
       const vendor = String(info.vendor || '').toLowerCase();
