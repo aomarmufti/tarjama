@@ -43,13 +43,13 @@ export interface CaptionTiming {
 }
 
 export const CAPTION_TIMING: CaptionTiming = {
-  baseMs: 700,
-  perCharMs: 50,
-  minReadMs: 1600,
-  maxReadMs: 5000,
-  enWaitMs: 2500,
-  maxWaitMs: 3500,
-  hurryReadMs: 900,
+  baseMs: 500,
+  perCharMs: 40,
+  minReadMs: 1200,
+  maxReadMs: 4000,
+  enWaitMs: 1200,
+  maxWaitMs: 1500,
+  hurryReadMs: 600,
   leftoverWords: 2,
 };
 

@@ -29,8 +29,8 @@ export interface SettleOptions {
 export const SETTLE_DEFAULTS: SettleOptions = { stableMs: 400, pauseMs: 600, minPhrase: 3, softPhrase: 4, hardPhrase: 8, maxPhraseMs: 2200 };
 
 /** For live caption cards: words settle fast (each shows with its English underneath straight away), and a phrase,
- * one caption, is about a clause: 6-12 words, cut at a natural break where there is one, at most 4.5 s. */
-export const CAPTION_SETTLE: SettleOptions = { stableMs: 300, pauseMs: 550, minPhrase: 3, softPhrase: 6, hardPhrase: 12, maxPhraseMs: 4500, cutAtShown: true };
+ * one caption, is about a clause: 5-10 words, cut at a natural break where there is one, at most 3.5 s. */
+export const CAPTION_SETTLE: SettleOptions = { stableMs: 300, pauseMs: 550, minPhrase: 3, softPhrase: 5, hardPhrase: 10, maxPhraseMs: 3500, cutAtShown: true };
 
 const norm = (w: string) =>
   w
