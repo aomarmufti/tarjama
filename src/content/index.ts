@@ -630,15 +630,20 @@ async function main() {
       for (;;) {
         const tr = translator ?? portTranslator;
         if (!tr) break;
-        const c = finals.shift();
-        if (c) {
+        // The caption on screen first (its phrase, then its words), so what's on the video is never held up behind
+        // phrases still waiting; then other finished phrases, then words on waiting captions, then the rest.
+        const onScreen = cards.cards[0];
+        let fi = finals.indexOf(onScreen);
+        if (fi < 0 && !glossJobs.some((j) => j.owner === onScreen) && finals.length) fi = 0;
+        if (fi >= 0) {
+          const [c] = finals.splice(fi, 1);
           const ar = c.ar.join(' ');
           const en = await tr.translate(ar).catch(() => null);
           if (en && c.ar.join(' ') === ar) applyFinal(c, en); // (a leftover word joined it meanwhile: asked again)
           continue;
         }
-        // Words on the caption on screen (or about to be) first; then the rest, for the saved transcript.
-        let i = glossJobs.findIndex((j) => j.urgent());
+        let i = glossJobs.findIndex((j) => j.owner === onScreen);
+        if (i < 0) i = glossJobs.findIndex((j) => j.urgent());
         if (i < 0 && glossJobs.length) i = 0;
         if (i < 0) break;
         const [job] = glossJobs.splice(i, 1);
